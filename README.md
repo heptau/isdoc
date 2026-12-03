@@ -117,6 +117,9 @@ docs/                      the whole web app (what GitHub Pages serves)
   js/
     app.js                 UI, file loading, banners, rendering
     dsig.js                C14N + XMLDSig verification (WebCrypto)
+    sign.js                signing (XAdES-BES), certificates and keys in IndexedDB
+    keyfile.js             reading key files (PKCS#8, PKCS#12, DER), key generation
+    tsp.js                 verification of XAdES-T time-stamps (RFC 3161)
     validate.js            ISDOC version detection, XSD validation
     tolerant.js            lenient XML loading and repairs
     payment.js             IBAN, SPAYD, EPC, QR code
