@@ -1,5 +1,5 @@
 import { verifySignatures, fingerprint, DIGESTS } from './dsig.js';
-import { listCertificates, removeCertificate, addCertificate, activeId, setActiveId, signXml, stripSignatures } from './sign.js';
+import { listCertificates, removeCertificate, addCertificate, activeId, setActiveId, signXml, stripSignatures, keyInfo, RSA_GOOD_BITS } from './sign.js';
 import { paymentInfo, spayd, epc, qrDataUrl } from './payment.js';
 import { LANGS, detectLang, languageNames, loadStylesheet, getDict } from './lang.js';
 import { TEMPLATES, DEFAULT_TEMPLATE } from './templates.js';
@@ -735,8 +735,16 @@ async function drawCerts() {
 		name.textContent = c.name;
 		const detail = document.createElement('div');
 		detail.className = 'muted';
-		detail.textContent = (c.issuer === c.subject ? t('signSelfSigned') : c.issuer) + ' · ' + t('signValid', { from: fmt(c.notBefore), to: fmt(c.notAfter) });
+		const ki = keyInfo(c);
+		detail.textContent = (c.issuer === c.subject ? t('signSelfSigned') : c.issuer) + ' · ' + t('signValid', { from: fmt(c.notBefore), to: fmt(c.notAfter) })
+			+ ' · ' + t('signAlg', { key: ki.key, sig: ki.sig });
 		text.append(name, detail);
+		if (ki.bits && ki.bits < RSA_GOOD_BITS) {
+			const w = document.createElement('div');
+			w.className = 'muted';
+			w.textContent = t('signRsaShort', { bits: ki.bits, good: RSA_GOOD_BITS });
+			text.append(w);
+		}
 		const fp = document.createElement('div');
 		fp.className = 'fp muted';
 		fp.title = t('sigFpCert');

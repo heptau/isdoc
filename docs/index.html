@@ -95,7 +95,7 @@
 				</div>
 				<div class="cmd">
 					<p class="muted small" data-i18n="signGenerate"></p>
-					<pre><code>openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=Jan Novak" -keyout key.pem -out cert.pem &amp;&amp; cat key.pem cert.pem &gt; signing.pem</code></pre>
+					<pre><code>openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes -days 3650 -subj "/CN=Jan Novak" -keyout key.pem -out cert.pem &amp;&amp; cat key.pem cert.pem &gt; signing.pem</code></pre>
 				</div>
 				<p class="muted small" data-i18n="signFpHint"></p>
 				<div class="dlg-actions">

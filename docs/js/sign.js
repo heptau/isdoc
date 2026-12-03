@@ -11,9 +11,23 @@ import { DSIG, canonicalize, parseCertificate, verifySignatures } from './dsig.j
 
 const EXC_C14N = 'http://www.w3.org/2001/10/xml-exc-c14n#';
 const ENVELOPED = `${DSIG}enveloped-signature`;
-const SHA256 = 'http://www.w3.org/2001/04/xmlenc#sha256';
-const RSA_SHA256 = 'http://www.w3.org/2001/04/xmldsig-more#rsa-sha256';
-const ECDSA_SHA256 = 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256';
+// algorithm URIs (RFC 6931) by WebCrypto hash
+const DIGEST_URI = {
+	'SHA-256': 'http://www.w3.org/2001/04/xmlenc#sha256',
+	'SHA-384': 'http://www.w3.org/2001/04/xmldsig-more#sha384',
+	'SHA-512': 'http://www.w3.org/2001/04/xmlenc#sha512',
+};
+const SIG_URI = {
+	rsa: { 'SHA-256': 'http://www.w3.org/2001/04/xmldsig-more#rsa-sha256', 'SHA-384': 'http://www.w3.org/2001/04/xmldsig-more#rsa-sha384' },
+	ec: {
+		'SHA-256': 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256',
+		'SHA-384': 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384',
+		'SHA-512': 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha512',
+	},
+};
+const CURVE_HASH = { 'P-256': 'SHA-256', 'P-384': 'SHA-384', 'P-521': 'SHA-512' };
+const RSA_MIN_BITS = 2048; // shorter keys are refused
+export const RSA_GOOD_BITS = 3072; // shorter keys still work, the dialog recommends a longer one
 const PROPS_NS = 'https://xml.uol.cz/dsig';
 
 const ACTIVE = 'uol.sign.active';
@@ -114,8 +128,26 @@ function privateKeys(blocks, curve) {
 	return keys;
 }
 
-const algo = (cert) => (cert.keyType === 'rsa' ? { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' } : { name: 'ECDSA', namedCurve: cert.curve });
-const signAlgo = (cert) => (cert.keyType === 'rsa' ? { name: 'RSASSA-PKCS1-v1_5' } : { name: 'ECDSA', hash: 'SHA-256' });
+/**
+ * The hash used for signing: ECDSA by the curve (P-256 -> SHA-256, P-384 -> SHA-384, P-521 -> SHA-512), RSA by the key
+ * size (3072 bits and more -> SHA-384, otherwise SHA-256). For RSA the hash is bound to the imported key, so a stored
+ * key keeps the hash it was imported with (keys stored by older versions: SHA-256).
+ */
+const rsaHash = (bits) => (bits >= RSA_GOOD_BITS ? 'SHA-384' : 'SHA-256');
+const hashOf = (rec) => (rec.keyType === 'rsa' ? rec.key?.algorithm?.hash?.name || 'SHA-256' : CURVE_HASH[rec.curve] || 'SHA-256');
+const algo = (cert, hash) => (cert.keyType === 'rsa' ? { name: 'RSASSA-PKCS1-v1_5', hash } : { name: 'ECDSA', namedCurve: cert.curve });
+const signAlgo = (cert, hash) => (cert.keyType === 'rsa' ? { name: 'RSASSA-PKCS1-v1_5' } : { name: 'ECDSA', hash });
+
+/** Key and signature algorithm of a stored certificate, e.g. { key: 'RSA 2048', sig: 'RSA-SHA256', bits: 2048 }. */
+export function keyInfo(rec) {
+	const hash = hashOf(rec);
+	const bits = rec.keyType === 'rsa' ? rec.key?.algorithm?.modulusLength || 0 : 0;
+	return {
+		key: rec.keyType === 'rsa' ? 'RSA' + (bits ? ' ' + bits : '') : 'EC ' + rec.curve,
+		sig: (rec.keyType === 'rsa' ? 'RSA-' : 'ECDSA-') + hash.replace('-', ''),
+		bits,
+	};
+}
 
 /**
 * Adds a certificate from the text of PEM files (certificate, optionally its chain, and the unencrypted private key;
@@ -133,15 +165,23 @@ export async function addCertificate(texts, name = '') {
 
 	// the signer is the certificate the private key belongs to; the other ones are its chain
 	const probe = new TextEncoder().encode('uol');
+	let short = false;
 	for (const c of certs) {
 		if (c.info.keyType !== 'rsa' && c.info.keyType !== 'ec') continue;
+		let hash = CURVE_HASH[c.info.curve];
+		if (c.info.keyType === 'rsa') {
+			let bits = 0;
+			try { bits = (await crypto.subtle.importKey('spki', c.info.spki, algo(c.info, 'SHA-256'), false, ['verify'])).algorithm.modulusLength; } catch { continue; }
+			hash = rsaHash(bits);
+			if (bits < RSA_MIN_BITS) { short = true; continue; }
+		} else if (!hash) continue;
 		for (const pkcs8 of privateKeys(blocks, c.info.curve)) {
 			let key;
-			try { key = await crypto.subtle.importKey('pkcs8', pkcs8, algo(c.info), false, ['sign']); } catch { continue; }
+			try { key = await crypto.subtle.importKey('pkcs8', pkcs8, algo(c.info, hash), false, ['sign']); } catch { continue; }
 			try {
-				const pub = await crypto.subtle.importKey('spki', c.info.spki, algo(c.info), false, ['verify']);
-				const sig = await crypto.subtle.sign(signAlgo(c.info), key, probe);
-				if (!await crypto.subtle.verify(signAlgo(c.info), pub, sig, probe)) continue;
+				const pub = await crypto.subtle.importKey('spki', c.info.spki, algo(c.info, hash), false, ['verify']);
+				const sig = await crypto.subtle.sign(signAlgo(c.info, hash), key, probe);
+				if (!await crypto.subtle.verify(signAlgo(c.info, hash), pub, sig, probe)) continue;
 			} catch { continue; }
 			const chain = certs.filter((x) => x !== c);
 			const rec = {
@@ -156,7 +196,7 @@ export async function addCertificate(texts, name = '') {
 			return rec;
 		}
 	}
-	fail('sign_mismatch');
+	fail(short ? 'sign_shortkey' : 'sign_mismatch');
 }
 
 /* ------------------------------ signing ------------------------------ */
@@ -181,7 +221,7 @@ const bytes = (s) => new TextEncoder().encode(s);
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
 /**
-* Signs XML text with an enveloped XMLDSig signature (exclusive C14N, SHA-256, RSA or ECDSA) appended as the last
+* Signs XML text with an enveloped XMLDSig signature (exclusive C14N, RSA or ECDSA, hash by the key: see hashOf) appended as the last
 * child of the root element (spliced into the original text), with the certificate (and its chain) and the signing
 * time. The result is verified
 * with the same code the ISDOC viewer uses before it is returned.
@@ -191,8 +231,10 @@ export async function signXml(xml, rec) {
 	if (!m || /^\s*<\?xml[^>]*\?>\s*<[^>]*\/>\s*$/.test(xml)) fail('sign_xml');
 	const time = new Date().toISOString();
 	const x509 = rec.certs.map((c) => `<X509Certificate>${c}</X509Certificate>`).join('');
-	const sigMethod = rec.keyType === 'rsa' ? RSA_SHA256 : ECDSA_SHA256;
-	const ref = (uri, transforms) => `<Reference URI="${uri}"><Transforms>${transforms}</Transforms><DigestMethod Algorithm="${SHA256}"/><DigestValue></DigestValue></Reference>`;
+	const hash = hashOf(rec);
+	const sigMethod = SIG_URI[rec.keyType]?.[hash];
+	if (!sigMethod) fail('sign_mismatch');
+	const ref = (uri, transforms) => `<Reference URI="${uri}"><Transforms>${transforms}</Transforms><DigestMethod Algorithm="${DIGEST_URI[hash]}"/><DigestValue></DigestValue></Reference>`;
 	const template = `<Signature xmlns="${DSIG}" Id="uol-sig"><SignedInfo><CanonicalizationMethod Algorithm="${EXC_C14N}"/>`
 		+ `<SignatureMethod Algorithm="${sigMethod}"/>`
 		+ ref('', `<Transform Algorithm="${ENVELOPED}"/><Transform Algorithm="${EXC_C14N}"/>`)
@@ -208,7 +250,7 @@ export async function signXml(xml, rec) {
 	const doc = parse(xml.slice(0, m.index) + template + xml.slice(m.index));
 	const sig = [...doc.documentElement.children].find((c) => c.localName === 'Signature' && c.namespaceURI === DSIG);
 	const el = (name, root = sig) => root.getElementsByTagNameNS(DSIG, name);
-	const digest = async (canon) => bytesToB64(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes(canon))));
+	const digest = async (canon) => bytesToB64(new Uint8Array(await crypto.subtle.digest(hash, bytes(canon))));
 
 	// C14N only serves to compute the digests; the delivered file is the original text with the signature spliced in,
 	// so the content, its order and its notation stay exactly as the database produced them
@@ -216,7 +258,7 @@ export async function signXml(xml, rec) {
 	refDoc.textContent = await digest(canonicalize(doc, { exclusive: true, skip: sig }));
 	refProps.textContent = await digest(canonicalize(el('SignatureProperties')[0], { exclusive: true }));
 	const signed = bytes(canonicalize(el('SignedInfo')[0], { exclusive: true }));
-	const value = bytesToB64(new Uint8Array(await crypto.subtle.sign(signAlgo(rec), rec.key, signed)));
+	const value = bytesToB64(new Uint8Array(await crypto.subtle.sign(signAlgo(rec, hash), rec.key, signed)));
 	const parts = [refDoc.textContent, refProps.textContent, value];
 	const filled = template.replace(/<(DigestValue|SignatureValue)><\/\1>/g, (_, tag) => `<${tag}>${parts.shift()}</${tag}>`);
 	const out = xml.slice(0, m.index) + filled + xml.slice(m.index);

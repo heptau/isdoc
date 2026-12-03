@@ -30,7 +30,8 @@ Live site: <https://isdoc.80.cz/> · Source: <https://github.com/heptau/isdoc>
   `.isdoc`, for ISDOCX the one inside), so a paper copy can be matched to the electronic original
   (`shasum -a 256 invoice.isdoc`). Only the first signature is shown; an invalid signature prints nothing.
 - **Signing**: the *Sign* button next to *Print* signs the loaded ISDOC / ISDOCX (enveloped XMLDSig, exclusive C14N,
-  SHA‑256, RSA or ECDSA) and downloads it as `<name>-signed.isdoc(x)`. The dialog lists stored certificates and lets
+  RSA or ECDSA; the hash follows the key: EC P‑256/384/521 → SHA‑256/384/512, RSA ≥ 3072 bits → SHA‑384, otherwise
+  SHA‑256; RSA keys shorter than 2048 bits are refused) and downloads it as `<name>-signed.isdoc(x)`. The dialog lists stored certificates and lets
   you add one from PEM files (certificate + unencrypted private key). The key is imported as a non‑extractable
   WebCrypto key and kept in this browser's IndexedDB; it never leaves the device. Compatible with the UOL client
   (`docs/js/sign.js` is a port of its `client/js/sign.js`: same record format and signature layout). Signing an already signed
