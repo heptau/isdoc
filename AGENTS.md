@@ -55,13 +55,14 @@ schemas and offers QR payments. The whole site is the `docs/` folder (GitHub Pag
   `uol-sign`/`certs`, localStorage `uol.sign.active`, signature ids `uol-sig`/`uol-props`/`uol-ref`). Since
   `isdoc-v42` the signed properties are XAdES-BES (`xades:SignedProperties Id="uol-props"` with SigningTime,
   SigningCertificateV2, DataObjectFormat) instead of `SignatureProperties` in `https://xml.uol.cz/dsig`; the
-  verifier accepts both, UOL still signs the old way until it is ported. Errors are `SignError` with an i18n key (`ui_sign_*`). Never store or log keys or PEM text.
+  verifier accepts both. UOL signs the same way since its commit 1fd9f09a. Errors are `SignError` with an i18n key (`ui_sign_*`). Never store or log keys or PEM text.
 - Key files are read by `docs/js/keyfile.js` (encrypted PKCS#8, PKCS#12, DER; self-signed certificate for a key
-  generated in the browser). It exists only here; `sign.js` keeps the UOL record format, so a port to UOL needs both files.
+  generated in the browser). UOL has a copy (`client/js/keyfile.js`, 2-space indent); keep it in sync.
 - Time-stamps (XAdES-T) are verified by `docs/js/tsp.js` (`addTimestamps()` after `verifySignatures()`, own DER/CMS
   parsing). Creating time-stamps would need a request to a TSA, which the no-external-requests rule does not allow.
-- `docs/js/dsig.js` differs from the UOL copy by `der` in `parseCertificate()`, `fingerprint()` and `fpCert`/`fpKey` in the
-  verification result (the verification logic itself is unchanged); mirror them there to keep the copies in sync.
+- `docs/js/dsig.js` is copied verbatim to UOL (`client/js/dsig.js`, only its header differs); copy every change there.
+  UOL's `sign.js` is a port (errors through `t()` with `sign.error.*` keys, no `stripSignatures()`); `tsp.js` is not
+  used there (UOL only signs, it does not show received signatures).
 - A document that already has a signature is re-signed: the dialog warns, `stripSignatures()` splices the old one out of
   the text first (a second enveloped signature would break the first).
 
