@@ -1,4 +1,5 @@
 import { verifySignatures, fingerprint, DIGESTS } from './dsig.js';
+import { addTimestamps } from './tsp.js';
 import { listCertificates, removeCertificate, addCertificate, activeId, setActiveId, signXml, stripSignatures, keyInfo, RSA_GOOD_BITS, generateCertificate } from './sign.js';
 import { paymentInfo, spayd, epc, qrDataUrl } from './payment.js';
 import { LANGS, detectLang, languageNames, loadStylesheet, getDict } from './lang.js';
@@ -176,9 +177,11 @@ function renderSignature(result) {
 	let title, text;
 	const body = [];
 	let certWarn = false;
+	const cn = subject => (/CN=([^,]+)/.exec(subject) || [, subject])[1];
+	const goodTs = s => (s.timestamps || []).find(x => x.ok);
 	for (const s of result.signatures) {
 		if (s.signer) {
-			const at = s.signingTime || now;
+			const at = goodTs(s)?.time || s.signingTime || now; // a valid time-stamp proves the time, the signing time is only claimed
 			if (at < s.signer.notBefore || at > s.signer.notAfter) certWarn = true;
 		}
 		const dl = ['<dl>'];
@@ -195,6 +198,10 @@ function renderSignature(result) {
 				+ esc(s.fpCert) + '" data-name="' + esc((/CN=([^,]+)/.exec(s.signer.subject) || [, s.signer.subject])[1]) + '">' + esc(t(tr ? 'sigUntrustBtn' : 'sigTrustBtn')) + '</button></dd>');
 		}
 		if (s.signingTime) row(t('sigTime'), s.signingTime.toLocaleString(locale()));
+		for (const ts of s.timestamps || []) {
+			row(t('sigTs'), ts.ok ? t('sigTsOk', { time: ts.time.toLocaleString(locale()), tsa: cn(ts.tsa.subject) }) : t('sigTsBad', { r: reasonText(ts) }), ts.ok ? '' : 'bad');
+			if (ts.ok) row(t('sigFpTsa'), ts.fpTsa, 'fp');
+		}
 		if (s.ok) row(t('sigProfile'), s.profile === 'xades' ? t(s.certBound ? 'sigProfileXadesBound' : 'sigProfileXades') : 'XMLDSig');
 		if (s.weak) row(t('sigAlgRow'), t('sigWeakState'), 'bad');
 		if (s.checks.length) row(t('sigRefs'), s.checks.map(c => (c.ok ? '✓ ' : '✗ ') + (c.uri || t('wholeDoc'))).join(', '));
@@ -217,6 +224,12 @@ function renderSignature(result) {
 			}
 		}
 		if (!(title === t('sigTrustedTitle'))) text += t('sigTrust');
+		const ts = result.signatures.map(goodTs).find(Boolean);
+		if (ts) text += ' ' + t('sigTsText', { time: ts.time.toLocaleString(locale()), tsa: cn(ts.tsa.subject) });
+		if (result.signatures.some(s => (s.timestamps || []).some(x => !x.ok))) {
+			if (cls === 'ok') cls = 'warn';
+			text += ' ' + t('sigTsBadText');
+		}
 		const weak = result.signatures.some(s => s.weak);
 		if (weak) {
 			if (cls === 'ok') { cls = 'warn'; title = t('sigWeakTitle'); }
@@ -392,7 +405,8 @@ async function signatureInfo(sig, raw, attOk = true) {
 	if (!sig || sig.status !== 'valid' || !attOk) return null;
 	const s = sig.signatures[0];
 	const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', raw))].map(b => b.toString(16).padStart(2, '0')).join('');
-	return { by: (/CN=([^,]+)/.exec(s.signer.subject) || [, s.signer.subject])[1], time: s.signingTime, fp: s.fpCert, hash };
+	const ts = (s.timestamps || []).find(x => x.ok); // a time-stamp proves the time, the signing time is only claimed
+	return { by: (/CN=([^,]+)/.exec(s.signer.subject) || [, s.signer.subject])[1], time: ts ? ts.time : s.signingTime, fp: s.fpCert, hash };
 }
 
 /** QR codes (the payment text contains the word "invoice" in the current language). */
@@ -461,7 +475,7 @@ async function openFile(file) {
 				current = { ...base, doc: original, original, forceTpl: 'source', val: { status: 'foreign', repairs: parsed.repairs } };
 			} else {
 				// The signature is verified on the original document; a normalized copy is displayed (ISDOC 2009 -> 2013).
-				const sig = await verifySignatures(original);
+				const sig = await addTimestamps(original, await verifySignatures(original));
 				const attMissing = zip ? await checkAttachments(original, attachments) : [];
 				const attOk = !attMissing.length && !attachments.some(a => a.check === 'changed');
 				const display = root.namespaceURI === NS_2013 ? original
