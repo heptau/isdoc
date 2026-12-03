@@ -138,3 +138,5 @@ main { max-width: 900px; margin: 0 auto; padding: 16px; display: grid; gap: 12px
 .dlg .error.warn { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, var(--card)); }
 @media print { .dlg { display: none !important; } }
 .sig dd.bad, .att-file.bad { color: var(--bad); }
+.dlg-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dlg-row input { flex: 1; min-width: 10em; font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--fg); }

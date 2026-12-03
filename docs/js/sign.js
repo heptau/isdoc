@@ -1,6 +1,7 @@
 // Signing of ISDOC XML (enveloped XMLDSig, as this viewer verifies it) with a certificate and private key the user
 // added in the Sign dialog. Everything runs in the browser (WebCrypto); the key never leaves it: it is imported as a
-// non-extractable CryptoKey and kept in IndexedDB, the PEM files are not stored.
+// non-extractable CryptoKey and kept in IndexedDB; the key files (PEM, PKCS#12) and their password are not stored.
+// A key can also be generated right in the browser (generateCertificate), then it never exists as a file.
 //
 // Compatible with the UOL client (https://github.com/heptau/uol, client/js/sign.js): same record format, same
 // signature layout. Errors carry an i18n key (SignError.key, texts `ui_sign_*`), the app translates them.
@@ -8,6 +9,7 @@
 // The signature protects against accidental changes of the file (the viewer shows "signature is valid -- the
 // document has not been altered"); the certificate is not checked against a CA, a self-signed one is fine.
 import { DSIG, canonicalize, parseCertificate, verifySignatures } from './dsig.js';
+import { readKeyFiles, selfSignedCertificate } from './keyfile.js';
 
 const EXC_C14N = 'http://www.w3.org/2001/10/xml-exc-c14n#';
 const ENVELOPED = `${DSIG}enveloped-signature`;
@@ -89,14 +91,7 @@ export async function activeCertificate() {
 
 /* ------------------------------ PEM / DER ------------------------------ */
 
-const b64ToBytes = (s) => Uint8Array.from(atob(s.replace(/\s+/g, '')), (c) => c.charCodeAt(0));
 const bytesToB64 = (b) => { let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); };
-
-function pemBlocks(text) {
-	const out = [];
-	for (const m of text.matchAll(/-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----/g)) out.push({ type: m[1], body: m[2] });
-	return out;
-}
 
 function tlv(tag, ...parts) {
 	const len = parts.reduce((n, p) => n + p.length, 0);
@@ -115,17 +110,15 @@ const OID_CURVE = {
 	'P-521': Uint8Array.of(0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x23),
 };
 
-/** Private keys from PEM text as PKCS#8 DER: "PRIVATE KEY" as it is, "RSA PRIVATE KEY" (PKCS#1) and "EC PRIVATE KEY" (SEC1) wrapped. */
-function privateKeys(blocks, curve) {
-	const keys = [];
-	for (const b of blocks) {
-		const der = b64ToBytes(b.body);
-		if (b.type === 'PRIVATE KEY') keys.push(der);
-		else if (b.type === 'RSA PRIVATE KEY') keys.push(tlv(0x30, Uint8Array.of(0x02, 0x01, 0x00), tlv(0x30, OID_RSA, Uint8Array.of(0x05, 0x00)), tlv(0x04, der)));
-		else if (b.type === 'EC PRIVATE KEY' && OID_CURVE[curve]) keys.push(tlv(0x30, Uint8Array.of(0x02, 0x01, 0x00), tlv(0x30, OID_EC, OID_CURVE[curve]), tlv(0x04, der)));
-		else if (b.type === 'ENCRYPTED PRIVATE KEY' || /ENCRYPTED/.test(b.type)) fail('sign_encrypted');
+/** Private keys as PKCS#8 DER: PKCS#8 as it is, PKCS#1 (RSA) and SEC1 (EC, needs the curve) wrapped. */
+function privateKeys(keys, curve) {
+	const out = [];
+	for (const k of keys) {
+		if (k.kind === 'pkcs8') out.push(k.der);
+		else if (k.kind === 'rsa') out.push(tlv(0x30, Uint8Array.of(0x02, 0x01, 0x00), tlv(0x30, OID_RSA, Uint8Array.of(0x05, 0x00)), tlv(0x04, k.der)));
+		else if (k.kind === 'ec' && OID_CURVE[curve]) out.push(tlv(0x30, Uint8Array.of(0x02, 0x01, 0x00), tlv(0x30, OID_EC, OID_CURVE[curve]), tlv(0x04, k.der)));
 	}
-	return keys;
+	return out;
 }
 
 /**
@@ -150,18 +143,21 @@ export function keyInfo(rec) {
 }
 
 /**
-* Adds a certificate from the text of PEM files (certificate, optionally its chain, and the unencrypted private key;
-* in one or several files). Returns the stored record. Throws a readable error when something is missing or the key
-* does not belong to the certificate.
+* Adds a certificate from files: PEM text (certificate, optionally its chain, and the private key, also encrypted with
+* PBES2), a DER certificate or PKCS#12 (.p12/.pfx); in one or several files. Each input is a string (PEM) or the file
+* bytes (Uint8Array). `password` opens encrypted keys / PKCS#12 (without it an empty password is tried, then the error
+* 'sign_password' asks for one). Returns the stored record. Throws a readable error when something is missing or the
+* key does not belong to the certificate.
 */
-export async function addCertificate(texts, name = '') {
-	const blocks = texts.flatMap(pemBlocks);
+export async function addCertificate(inputs, name = '', password) {
+	let files;
+	try { files = await readKeyFiles(inputs, password); } catch (e) { fail(e.key || 'sign_certificate'); }
 	const certs = [];
-	for (const b of blocks.filter((x) => x.type === 'CERTIFICATE' || x.type === 'TRUSTED CERTIFICATE')) {
-		try { const der = b64ToBytes(b.body); certs.push({ der, info: parseCertificate(der) }); } catch { fail('sign_certificate'); }
+	for (const der of files.certs) {
+		try { certs.push({ der, info: parseCertificate(der) }); } catch { fail('sign_certificate'); }
 	}
 	if (!certs.length) fail('sign_nocert');
-	if (!blocks.some((b) => /PRIVATE KEY/.test(b.type))) fail('sign_nokey');
+	if (!files.keys.length) fail('sign_nokey');
 
 	// the signer is the certificate the private key belongs to; the other ones are its chain
 	const probe = new TextEncoder().encode('uol');
@@ -175,7 +171,7 @@ export async function addCertificate(texts, name = '') {
 			hash = rsaHash(bits);
 			if (bits < RSA_MIN_BITS) { short = true; continue; }
 		} else if (!hash) continue;
-		for (const pkcs8 of privateKeys(blocks, c.info.curve)) {
+		for (const pkcs8 of privateKeys(files.keys, c.info.curve)) {
 			let key;
 			try { key = await crypto.subtle.importKey('pkcs8', pkcs8, algo(c.info, hash), false, ['sign']); } catch { continue; }
 			try {
@@ -183,20 +179,36 @@ export async function addCertificate(texts, name = '') {
 				const sig = await crypto.subtle.sign(signAlgo(c.info, hash), key, probe);
 				if (!await crypto.subtle.verify(signAlgo(c.info, hash), pub, sig, probe)) continue;
 			} catch { continue; }
-			const chain = certs.filter((x) => x !== c);
-			const rec = {
-				id: crypto.randomUUID(),
-				name: name || /CN=([^,]+)/.exec(c.info.subject)?.[1] || c.info.subject,
-				subject: c.info.subject, issuer: c.info.issuer, notBefore: c.info.notBefore, notAfter: c.info.notAfter,
-				keyType: c.info.keyType, curve: c.info.curve,
-				certs: [c, ...chain].map((x) => bytesToB64(x.der)),
-				key, added: Date.now(),
-			};
-			await tx('readwrite', (s) => s.put(rec));
-			return rec;
+			// the other certificates are its chain and go into the signature with it
+			return store(c, certs.filter((x) => x !== c), key, name);
 		}
 	}
 	fail(short ? 'sign_shortkey' : 'sign_mismatch');
+}
+
+async function store(c, chain, key, name) {
+	const rec = {
+		id: crypto.randomUUID(),
+		name: name || /CN=([^,]+)/.exec(c.info.subject)?.[1] || c.info.subject,
+		subject: c.info.subject, issuer: c.info.issuer, notBefore: c.info.notBefore, notAfter: c.info.notAfter,
+		keyType: c.info.keyType, curve: c.info.curve,
+		certs: [c, ...chain].map((x) => bytesToB64(x.der)),
+		key, added: Date.now(),
+	};
+	await tx('readwrite', (s) => s.put(rec));
+	return rec;
+}
+
+/**
+ * Creates a new ECDSA P-384 key directly in this browser (non-extractable: it never exists as a file and cannot be
+ * exported or backed up) with a self-signed certificate for `name`, and stores it. Returns the stored record.
+ */
+export async function generateCertificate(name) {
+	name = String(name || '').trim();
+	if (!name) fail('sign_genname');
+	const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-384' }, false, ['sign', 'verify']);
+	const der = await selfSignedCertificate(name, pair);
+	return store({ der, info: parseCertificate(der) }, [], pair.privateKey, name);
 }
 
 /* ------------------------------ signing ------------------------------ */

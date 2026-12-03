@@ -32,7 +32,10 @@ Live site: <https://isdoc.80.cz/> · Source: <https://github.com/heptau/isdoc>
 - **Signing**: the *Sign* button next to *Print* signs the loaded ISDOC / ISDOCX (enveloped XMLDSig, exclusive C14N,
   RSA or ECDSA; the hash follows the key: EC P‑256/384/521 → SHA‑256/384/512, RSA ≥ 3072 bits → SHA‑384, otherwise
   SHA‑256; RSA keys shorter than 2048 bits are refused) and downloads it as `<name>-signed.isdoc(x)`. The dialog lists stored certificates and lets
-  you add one from PEM files (certificate + unencrypted private key). The key is imported as a non‑extractable
+  you add one from PEM files (certificate + private key, also password-protected PKCS#8), a DER certificate or a
+  PKCS#12 file (`.p12`/`.pfx` with PBES2/AES encryption; legacy 3DES/RC2 files have to be converted with openssl), or
+  create an EC P‑384 key with a self-signed certificate right in the browser (then the key never exists as a file and
+  cannot be backed up). The password is used only for the import, never stored. The key is imported as a non‑extractable
   WebCrypto key and kept in this browser's IndexedDB; it never leaves the device. Compatible with the UOL client
   (`docs/js/sign.js` is a port of its `client/js/sign.js`: same record format and signature layout). Signing an already signed
   document (the dialog warns) replaces the existing signature with the new one.

@@ -54,6 +54,8 @@ schemas and offers QR payments. The whole site is the `docs/` folder (GitHub Pag
 - `docs/js/sign.js` is a port of `client/js/sign.js` from the UOL project and must stay compatible with it (IndexedDB
   `uol-sign`/`certs`, localStorage `uol.sign.active`, signature ids `uol-sig`/`uol-props`, namespace
   `https://xml.uol.cz/dsig`). Errors are `SignError` with an i18n key (`ui_sign_*`). Never store or log keys or PEM text.
+- Key files are read by `docs/js/keyfile.js` (encrypted PKCS#8, PKCS#12, DER; self-signed certificate for a key
+  generated in the browser). It exists only here; `sign.js` keeps the UOL record format, so a port to UOL needs both files.
 - `docs/js/dsig.js` differs from the UOL copy by `der` in `parseCertificate()`, `fingerprint()` and `fpCert`/`fpKey` in the
   verification result (the verification logic itself is unchanged); mirror them there to keep the copies in sync.
 - A document that already has a signature is re-signed: the dialog warns, `stripSignatures()` splices the old one out of

@@ -85,8 +85,22 @@
 				<p id="signAlready" class="error warn" hidden data-i18n="signAlready"></p>
 				<p class="muted" data-i18n="signChoose">Sign with certificate:</p>
 				<div id="certList" class="cert-list" role="radiogroup" data-i18n-attr="aria-label:signChoose"></div>
-				<div><button type="button" class="btn" id="certAdd" data-i18n="signAdd">Add certificate…</button>
-					<input id="certFile" type="file" multiple accept=".pem,.crt,.cer,.key,.txt" hidden></div>
+				<div class="dlg-row"><button type="button" class="btn" id="certAdd" data-i18n="signAdd">Add certificate…</button>
+					<button type="button" class="btn" id="certGen" data-i18n="signGenBtn">Create a key in this browser…</button>
+					<input id="certFile" type="file" multiple accept=".pem,.crt,.cer,.der,.key,.txt,.p12,.pfx" hidden></div>
+				<div id="certPwRow" class="dlg-row" hidden>
+					<label for="certPw" data-i18n="signPassword">File password:</label>
+					<input id="certPw" type="password" autocomplete="off" spellcheck="false">
+					<button type="button" class="btn" id="certPwOk" data-i18n="signPasswordDo">Open</button>
+				</div>
+				<div id="certGenBox" hidden>
+					<div class="dlg-row">
+						<label for="certGenName" data-i18n="signGenName">Name in the certificate:</label>
+						<input id="certGenName" type="text" maxlength="64" autocomplete="name">
+						<button type="button" class="btn" id="certGenOk" data-i18n="signGenDo">Create</button>
+					</div>
+					<p class="muted small" data-i18n="signGenHint"></p>
+				</div>
 				<p id="certErr" class="form-error" role="alert" hidden></p>
 				<p class="muted small" data-i18n="signAddHint"></p>
 				<div class="cmd">

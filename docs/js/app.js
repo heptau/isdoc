@@ -1,5 +1,5 @@
 import { verifySignatures, fingerprint, DIGESTS } from './dsig.js';
-import { listCertificates, removeCertificate, addCertificate, activeId, setActiveId, signXml, stripSignatures, keyInfo, RSA_GOOD_BITS } from './sign.js';
+import { listCertificates, removeCertificate, addCertificate, activeId, setActiveId, signXml, stripSignatures, keyInfo, RSA_GOOD_BITS, generateCertificate } from './sign.js';
 import { paymentInfo, spayd, epc, qrDataUrl } from './payment.js';
 import { LANGS, detectLang, languageNames, loadStylesheet, getDict } from './lang.js';
 import { TEMPLATES, DEFAULT_TEMPLATE } from './templates.js';
@@ -711,7 +711,7 @@ function showCertErr(e) {
 async function drawCerts() {
 	const box = $('certList');
 	let list = [];
-	try { list = await listCertificates(); showCertErr(null); } catch (e) { showCertErr(e); }
+	try { list = await listCertificates(); } catch (e) { showCertErr(e); }
 	if (!list.some(c => c.id === signSel)) signSel = list.some(c => c.id === activeId()) ? activeId() : (list.length ? list[list.length - 1].id : '');
 	box.replaceChildren();
 	if (!list.length) {
@@ -835,15 +835,60 @@ async function signAndDownload() {
 
 $('sign').addEventListener('click', openSignDialog);
 $('signCancel').addEventListener('click', () => $('signDlg').close());
+// Adding a certificate: the chosen files stay in memory until they are imported (a password may be needed first).
+// The password is only passed to the import and the field is cleared right after; it is never stored.
+let pendingKeyFiles = null;
+function resetCertForms() {
+	pendingKeyFiles = null;
+	$('certPw').value = '';
+	$('certPwRow').hidden = true;
+	$('certGenBox').hidden = true;
+}
+async function importKeyFiles(password) {
+	if (!pendingKeyFiles) return;
+	try {
+		signSel = (await addCertificate(pendingKeyFiles, '', password)).id; // a new certificate is selected at once
+		resetCertForms();
+		showCertErr(null);
+	} catch (err) {
+		const ask = err.key === 'sign_password' || err.key === 'sign_badpassword';
+		if (!ask) resetCertForms();
+		$('certPw').value = '';
+		$('certPwRow').hidden = !ask;
+		showCertErr(err);
+		if (ask) $('certPw').focus();
+	}
+	drawCerts();
+}
 $('certAdd').addEventListener('click', () => $('certFile').click());
 $('certFile').addEventListener('change', async e => {
 	const files = [...e.target.files];
 	e.target.value = '';
 	if (!files.length) return;
+	resetCertForms();
+	pendingKeyFiles = await Promise.all(files.map(async f => new Uint8Array(await f.arrayBuffer())));
+	importKeyFiles();
+});
+$('certPwOk').addEventListener('click', () => importKeyFiles($('certPw').value));
+$('certGen').addEventListener('click', () => {
+	const open = $('certGenBox').hidden;
+	resetCertForms();
+	showCertErr(null);
+	$('certGenBox').hidden = !open;
+	if (open) $('certGenName').focus();
+});
+$('certGenOk').addEventListener('click', async () => {
 	try {
-		signSel = (await addCertificate(await Promise.all(files.map(f => f.text())))).id; // a new certificate is selected at once
+		signSel = (await generateCertificate($('certGenName').value)).id;
+		$('certGenName').value = '';
+		resetCertForms();
 		showCertErr(null);
 	} catch (err) { showCertErr(err); }
 	drawCerts();
 });
+// Enter in a field of the dialog's form would submit (close) the dialog: it presses the field's button instead
+for (const [field, btn] of [['certPw', 'certPwOk'], ['certGenName', 'certGenOk']]) {
+	$(field).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $(btn).click(); } });
+}
+$('signDlg').addEventListener('close', resetCertForms);
 $('signDo').addEventListener('click', signAndDownload);
