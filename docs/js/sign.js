@@ -30,7 +30,8 @@ const SIG_URI = {
 const CURVE_HASH = { 'P-256': 'SHA-256', 'P-384': 'SHA-384', 'P-521': 'SHA-512' };
 const RSA_MIN_BITS = 2048; // shorter keys are refused
 export const RSA_GOOD_BITS = 3072; // shorter keys still work, the dialog recommends a longer one
-const PROPS_NS = 'https://xml.uol.cz/dsig';
+const XADES = 'http://uri.etsi.org/01903/v1.3.2#';
+const XADES_PROPS_TYPE = 'http://uri.etsi.org/01903#SignedProperties';
 
 const ACTIVE = 'uol.sign.active';
 const DB = 'uol-sign';
@@ -234,25 +235,32 @@ const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, 
 
 /**
 * Signs XML text with an enveloped XMLDSig signature (exclusive C14N, RSA or ECDSA, hash by the key: see hashOf) appended as the last
-* child of the root element (spliced into the original text), with the certificate (and its chain) and the signing
-* time. The result is verified
-* with the same code the ISDOC viewer uses before it is returned.
+* child of the root element (spliced into the original text), with the certificate (and its chain). The signed
+* properties follow XAdES-BES (baseline B-B, ETSI EN 319 132-1): SigningTime, SigningCertificateV2 (the digest of the
+* signer's certificate, so it cannot be swapped for another one with the same key) and DataObjectFormat of the
+* document. The result is verified with the same code the ISDOC viewer uses before it is returned.
 */
 export async function signXml(xml, rec) {
 	const m = /<\/[^<>\s]+\s*>\s*$/.exec(xml);
 	if (!m || /^\s*<\?xml[^>]*\?>\s*<[^>]*\/>\s*$/.test(xml)) fail('sign_xml');
-	const time = new Date().toISOString();
+	const time = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
 	const x509 = rec.certs.map((c) => `<X509Certificate>${c}</X509Certificate>`).join('');
 	const hash = hashOf(rec);
 	const sigMethod = SIG_URI[rec.keyType]?.[hash];
 	if (!sigMethod) fail('sign_mismatch');
-	const ref = (uri, transforms) => `<Reference URI="${uri}"><Transforms>${transforms}</Transforms><DigestMethod Algorithm="${DIGEST_URI[hash]}"/><DigestValue></DigestValue></Reference>`;
+	const certDigest = bytesToB64(new Uint8Array(await crypto.subtle.digest(hash, Uint8Array.from(atob(rec.certs[0]), (c) => c.charCodeAt(0)))));
+	const ref = (attrs, transforms) => `<Reference ${attrs}><Transforms>${transforms}</Transforms><DigestMethod Algorithm="${DIGEST_URI[hash]}"/><DigestValue></DigestValue></Reference>`;
 	const template = `<Signature xmlns="${DSIG}" Id="uol-sig"><SignedInfo><CanonicalizationMethod Algorithm="${EXC_C14N}"/>`
 		+ `<SignatureMethod Algorithm="${sigMethod}"/>`
-		+ ref('', `<Transform Algorithm="${ENVELOPED}"/><Transform Algorithm="${EXC_C14N}"/>`)
-		+ ref('#uol-props', `<Transform Algorithm="${EXC_C14N}"/>`)
+		+ ref('Id="uol-ref" URI=""', `<Transform Algorithm="${ENVELOPED}"/><Transform Algorithm="${EXC_C14N}"/>`)
+		+ ref(`Type="${XADES_PROPS_TYPE}" URI="#uol-props"`, `<Transform Algorithm="${EXC_C14N}"/>`)
 		+ `</SignedInfo><SignatureValue></SignatureValue><KeyInfo><X509Data>${x509}</X509Data></KeyInfo>`
-		+ `<Object><SignatureProperties Id="uol-props"><SignatureProperty Target="#uol-sig"><SigningTime xmlns="${PROPS_NS}">${esc(time)}</SigningTime></SignatureProperty></SignatureProperties></Object></Signature>`;
+		+ `<Object><xades:QualifyingProperties xmlns:xades="${XADES}" Target="#uol-sig"><xades:SignedProperties Id="uol-props">`
+		+ `<xades:SignedSignatureProperties><xades:SigningTime>${esc(time)}</xades:SigningTime>`
+		+ `<xades:SigningCertificateV2><xades:Cert><xades:CertDigest><DigestMethod Algorithm="${DIGEST_URI[hash]}"/><DigestValue>${certDigest}</DigestValue></xades:CertDigest></xades:Cert></xades:SigningCertificateV2>`
+		+ `</xades:SignedSignatureProperties><xades:SignedDataObjectProperties><xades:DataObjectFormat ObjectReference="#uol-ref">`
+		+ `<xades:MimeType>application/xml</xades:MimeType></xades:DataObjectFormat></xades:SignedDataObjectProperties>`
+		+ `</xades:SignedProperties></xades:QualifyingProperties></Object></Signature>`;
 
 	const parse = (text) => {
 		const d = new DOMParser().parseFromString(text, 'application/xml');
@@ -268,7 +276,7 @@ export async function signXml(xml, rec) {
 	// so the content, its order and its notation stay exactly as the database produced them
 	const [refDoc, refProps] = el('DigestValue');
 	refDoc.textContent = await digest(canonicalize(doc, { exclusive: true, skip: sig }));
-	refProps.textContent = await digest(canonicalize(el('SignatureProperties')[0], { exclusive: true }));
+	refProps.textContent = await digest(canonicalize(sig.getElementsByTagNameNS(XADES, 'SignedProperties')[0], { exclusive: true }));
 	const signed = bytes(canonicalize(el('SignedInfo')[0], { exclusive: true }));
 	const value = bytesToB64(new Uint8Array(await crypto.subtle.sign(signAlgo(rec, hash), rec.key, signed)));
 	const parts = [refDoc.textContent, refProps.textContent, value];

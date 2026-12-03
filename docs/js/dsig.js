@@ -139,6 +139,7 @@ function findById(doc, id) {
 	return found;
 }
 const WEAK = new Set(['SHA-1']);
+const XADES_NS = 'http://uri.etsi.org/01903/';
 
 function c14nParams(methodEl) {
 	const alg = methodEl.getAttribute('Algorithm');
@@ -235,7 +236,7 @@ export async function fingerprint(bytes) {
 /* ------------------------------- Verification ------------------------------- */
 
 async function verifyOne(doc, sigEl) {
-	const res = { ok: false, code: '', arg: '', signer: null, signingTime: null, weak: false, checks: [] };
+	const res = { ok: false, code: '', arg: '', signer: null, signingTime: null, weak: false, profile: 'xmldsig', certBound: false, checks: [] };
 	const signedInfo = kid(sigEl, 'SignedInfo');
 	if (!signedInfo) throw new SigError('noSignedInfo');
 	// An enveloped signature in ISDOC is a child of the root element and covers the whole document (URI="" with the
@@ -310,6 +311,26 @@ async function verifyOne(doc, sigEl) {
 	if (!verified) {
 		res.code = 'badSig';
 		return res;
+	}
+	// XAdES: the signed properties name the signer's certificate by its digest (SigningCertificateV2, or the older
+	// SigningCertificate); a signature whose certificate was swapped for another one with the same key is refused
+	const xadesProps = signedEls.find(e => e.localName === 'SignedProperties' && (e.namespaceURI || '').startsWith(XADES_NS));
+	if (xadesProps) {
+		res.profile = 'xades';
+		const certs = [...xadesProps.getElementsByTagNameNS('*', 'CertDigest')];
+		if (certs.length) {
+			let match = false;
+			for (const cd of certs) {
+				const h = DIGESTS[kid(cd, 'DigestMethod')?.getAttribute('Algorithm') || ''];
+				const v = kid(cd, 'DigestValue');
+				if (h && v && same(new Uint8Array(await crypto.subtle.digest(h, signer.der)), b64(v.textContent))) { match = true; break; }
+			}
+			if (!match) {
+				res.code = 'certMismatch';
+				return res;
+			}
+			res.certBound = true;
+		}
 	}
 	res.signer = signer;
 	res.fpCert = await fingerprint(signer.der); // identifies the exact certificate, not just the name inside it

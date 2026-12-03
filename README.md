@@ -37,7 +37,10 @@ Live site: <https://isdoc.80.cz/> · Source: <https://github.com/heptau/isdoc>
   create an EC P‑384 key with a self-signed certificate right in the browser (then the key never exists as a file and
   cannot be backed up). The password is used only for the import, never stored. The key is imported as a non‑extractable
   WebCrypto key and kept in this browser's IndexedDB; it never leaves the device. Compatible with the UOL client
-  (`docs/js/sign.js` is a port of its `client/js/sign.js`: same record format and signature layout). Signing an already signed
+  (`docs/js/sign.js` is a port of its `client/js/sign.js`: same record format). The signed properties follow XAdES-BES
+  (baseline B-B): signing time, the digest of the signer's certificate (SigningCertificateV2, so the certificate cannot
+  be swapped for another one with the same key) and the data format. The verifier checks that digest and also accepts
+  plain XMLDSig signatures. Signing an already signed
   document (the dialog warns) replaces the existing signature with the new one.
 - **ISDOC version and validation** against the official XSD schemas (libxml2 compiled to WebAssembly), with the
   list of errors and line numbers.

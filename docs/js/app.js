@@ -195,6 +195,7 @@ function renderSignature(result) {
 				+ esc(s.fpCert) + '" data-name="' + esc((/CN=([^,]+)/.exec(s.signer.subject) || [, s.signer.subject])[1]) + '">' + esc(t(tr ? 'sigUntrustBtn' : 'sigTrustBtn')) + '</button></dd>');
 		}
 		if (s.signingTime) row(t('sigTime'), s.signingTime.toLocaleString(locale()));
+		if (s.ok) row(t('sigProfile'), s.profile === 'xades' ? t(s.certBound ? 'sigProfileXadesBound' : 'sigProfileXades') : 'XMLDSig');
 		if (s.weak) row(t('sigAlgRow'), t('sigWeakState'), 'bad');
 		if (s.checks.length) row(t('sigRefs'), s.checks.map(c => (c.ok ? '✓ ' : '✗ ') + (c.uri || t('wholeDoc'))).join(', '));
 		dl.push('</dl>');
