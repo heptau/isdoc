@@ -16,7 +16,7 @@ const C14N = {
 	'http://www.w3.org/2001/10/xml-exc-c14n#WithComments': { exclusive: true }
 };
 const ENVELOPED = DSIG + 'enveloped-signature';
-const DIGESTS = {
+export const DIGESTS = {
 	[DSIG + 'sha1']: 'SHA-1',
 	'http://www.w3.org/2001/04/xmlenc#sha256': 'SHA-256',
 	'http://www.w3.org/2001/04/xmldsig-more#sha384': 'SHA-384',
@@ -125,14 +125,20 @@ const kids = (el, name, ns = DSIG) => [...el.children].filter(c => c.localName =
 const kid = (el, name, ns = DSIG) => kids(el, name, ns)[0] || null;
 const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 
+/** The element with the given Id; an Id used more than once is an error (a wrapping attack could add a second one). */
 function findById(doc, id) {
+	let found = null;
 	for (const e of doc.getElementsByTagName('*')) {
 		for (const a of e.attributes) {
-			if ((a.localName === 'Id' || a.localName === 'ID' || a.localName === 'id') && a.value === id) return e;
+			if ((a.localName === 'Id' || a.localName === 'ID' || a.localName === 'id') && a.value === id) {
+				if (found) throw new SigError('dupId', id);
+				found = e;
+			}
 		}
 	}
-	return null;
+	return found;
 }
+const WEAK = new Set(['SHA-1']);
 
 function c14nParams(methodEl) {
 	const alg = methodEl.getAttribute('Algorithm');
@@ -229,12 +235,21 @@ export async function fingerprint(bytes) {
 /* ------------------------------- Verification ------------------------------- */
 
 async function verifyOne(doc, sigEl) {
-	const res = { ok: false, code: '', arg: '', signer: null, signingTime: null, checks: [] };
+	const res = { ok: false, code: '', arg: '', signer: null, signingTime: null, weak: false, checks: [] };
 	const signedInfo = kid(sigEl, 'SignedInfo');
 	if (!signedInfo) throw new SigError('noSignedInfo');
+	// An enveloped signature in ISDOC is a child of the root element and covers the whole document (URI="" with the
+	// enveloped-signature transform). A signature of only some elements would say "not altered" about a document whose
+	// other parts can be changed freely.
+	if (sigEl.parentNode !== doc.documentElement) throw new SigError('placement');
+	const refs = kids(signedInfo, 'Reference');
+	const wholeDoc = refs.some(r => (r.getAttribute('URI') ?? '') === ''
+		&& kids(kid(r, 'Transforms') || r, 'Transform').some(t => t.getAttribute('Algorithm') === ENVELOPED));
+	if (!wholeDoc) throw new SigError('noWholeDoc');
+	const signedEls = []; // elements covered by a verified reference (other than the whole document)
 
 	// 1) reference
-	for (const ref of kids(signedInfo, 'Reference')) {
+	for (const ref of refs) {
 		const uri = ref.getAttribute('URI') ?? '';
 		let target;
 		if (uri === '') target = doc;
@@ -255,6 +270,7 @@ async function verifyOne(doc, sigEl) {
 		}
 		const hashName = DIGESTS[kid(ref, 'DigestMethod').getAttribute('Algorithm')];
 		if (!hashName) throw new SigError('digest', kid(ref, 'DigestMethod').getAttribute('Algorithm'));
+		if (WEAK.has(hashName)) res.weak = true;
 		const canon = canonicalize(target, { ...params, skip });
 		const digest = new Uint8Array(await crypto.subtle.digest(hashName, enc(canon)));
 		const expected = b64(kid(ref, 'DigestValue').textContent);
@@ -265,11 +281,13 @@ async function verifyOne(doc, sigEl) {
 			res.arg = uri;
 			return res;
 		}
+		if (target !== doc) signedEls.push(target);
 	}
 
 	// 2) SignedInfo signature
 	const sm = SIGALGS[kid(signedInfo, 'SignatureMethod').getAttribute('Algorithm')];
 	if (!sm) throw new SigError('sigAlg', kid(signedInfo, 'SignatureMethod').getAttribute('Algorithm'));
+	if (WEAK.has(sm.hash)) res.weak = true;
 	const siBytes = enc(canonicalize(signedInfo, c14nParams(kid(signedInfo, 'CanonicalizationMethod'))));
 	const sigValue = b64(kid(sigEl, 'SignatureValue').textContent);
 
@@ -296,8 +314,12 @@ async function verifyOne(doc, sigEl) {
 	res.signer = signer;
 	res.fpCert = await fingerprint(signer.der); // identifies the exact certificate, not just the name inside it
 	res.fpKey = await fingerprint(signer.spki); // identifies the key pair (stays the same when the certificate is renewed)
-	const st = sigEl.getElementsByTagNameNS('*', 'SigningTime')[0];
-	if (st) res.signingTime = new Date(st.textContent.trim());
+	// the signing time only from a signed element (an unsigned one, e.g. in KeyInfo, could be added by anyone)
+	const st = signedEls.map(e => (e.localName === 'SigningTime' ? e : e.getElementsByTagNameNS('*', 'SigningTime')[0])).find(Boolean);
+	if (st) {
+		const d = new Date(st.textContent.trim());
+		if (!isNaN(d)) res.signingTime = d;
+	}
 	res.ok = true;
 	return res;
 }

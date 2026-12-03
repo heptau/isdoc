@@ -1,4 +1,4 @@
-import { verifySignatures, fingerprint } from './dsig.js';
+import { verifySignatures, fingerprint, DIGESTS } from './dsig.js';
 import { listCertificates, removeCertificate, addCertificate, activeId, setActiveId, signXml, stripSignatures } from './sign.js';
 import { paymentInfo, spayd, epc, qrDataUrl } from './payment.js';
 import { LANGS, detectLang, languageNames, loadStylesheet, getDict } from './lang.js';
@@ -68,12 +68,41 @@ function renderAttachments() {
 	list.forEach((a, i) => {
 		const b = document.createElement('button');
 		b.type = 'button';
-		b.className = 'att-file';
-		b.textContent = '⬇ ' + a.name;
-		b.title = t('attDownload');
+		b.className = 'att-file' + (a.check === 'changed' ? ' bad' : '');
+		b.textContent = '⬇ ' + a.name + (a.check === 'ok' ? ' ✓' : a.check === 'changed' ? ' ✗' : '');
+		b.title = t('attDownload') + (a.check ? ' – ' + t('att_' + a.check) : '');
 		b.addEventListener('click', () => downloadAttachment(list[i]));
 		box.append(b);
 	});
+}
+
+/**
+ * Compares the ISDOCX attachments with the digests in the invoice's SupplementsList (signed together with the invoice).
+ * Sets a.check on each attachment: 'ok', 'changed', 'alg' (unsupported digest) or 'unlisted' (not in the list, so not
+ * protected by the signature). Returns the file names listed in the invoice but missing from the package.
+ */
+async function checkAttachments(doc, attachments) {
+	const norm = n => n.replace(/\\/g, '/').replace(/^(\.\/|\/)+/, '');
+	const byName = new Map(attachments.map(a => [norm(a.name), a]));
+	const missing = [];
+	const root = doc.documentElement;
+	const list = [...root.children].find(c => c.localName === 'SupplementsList' && c.namespaceURI === root.namespaceURI);
+	for (const sup of list ? [...list.children].filter(c => c.localName === 'Supplement') : []) {
+		const part = name => [...sup.children].find(c => c.localName === name);
+		const name = norm((part('Filename')?.textContent || '').trim());
+		const a = byName.get(name) || [...byName].find(([k]) => k.toLowerCase() === name.toLowerCase())?.[1];
+		if (!a) { if (name) missing.push(name); continue; }
+		const hash = DIGESTS[part('DigestMethod')?.getAttribute('Algorithm') || ''];
+		const want = (part('DigestValue')?.textContent || '').replace(/\s+/g, '');
+		if (!hash || !want) { a.check = 'alg'; continue; }
+		const got = new Uint8Array(await crypto.subtle.digest(hash, await a.entry.async('uint8array')));
+		const hex = [...got].map(b => b.toString(16).padStart(2, '0')).join('');
+		let b64 = '';
+		for (const b of got) b64 += String.fromCharCode(b);
+		a.check = want === btoa(b64) || want.toLowerCase() === hex ? 'ok' : 'changed';
+	}
+	for (const a of attachments) if (!a.check) a.check = 'unlisted';
+	return missing;
 }
 
 async function downloadAttachment(a) {
@@ -166,6 +195,7 @@ function renderSignature(result) {
 				+ esc(s.fpCert) + '" data-name="' + esc((/CN=([^,]+)/.exec(s.signer.subject) || [, s.signer.subject])[1]) + '">' + esc(t(tr ? 'sigUntrustBtn' : 'sigTrustBtn')) + '</button></dd>');
 		}
 		if (s.signingTime) row(t('sigTime'), s.signingTime.toLocaleString(locale()));
+		if (s.weak) row(t('sigAlgRow'), t('sigWeakState'), 'bad');
 		if (s.checks.length) row(t('sigRefs'), s.checks.map(c => (c.ok ? '✓ ' : '✗ ') + (c.uri || t('wholeDoc'))).join(', '));
 		dl.push('</dl>');
 		body.push(dl.join(''));
@@ -186,6 +216,22 @@ function renderSignature(result) {
 			}
 		}
 		if (!(title === t('sigTrustedTitle'))) text += t('sigTrust');
+		const weak = result.signatures.some(s => s.weak);
+		if (weak) {
+			if (cls === 'ok') { cls = 'warn'; title = t('sigWeakTitle'); }
+			text += ' ' + t('sigWeakText');
+		}
+		const atts = (current && current.attachments) || [];
+		const broken = atts.filter(a => a.check === 'changed').map(a => a.name).concat((current && current.attMissing) || []);
+		const unlisted = atts.filter(a => a.check === 'unlisted' || a.check === 'alg').map(a => a.name);
+		if (broken.length) {
+			cls = 'bad';
+			title = t('sigAttBadTitle');
+			text = t('sigAttBadText', { files: broken.join(', ') });
+		} else if (unlisted.length) {
+			if (cls === 'ok') cls = 'warn';
+			text += ' ' + t('sigAttUnsigned', { files: unlisted.join(', ') });
+		}
 	} else if (result.status === 'error') {
 		cls = 'warn';
 		title = t('sigErrTitle');
@@ -341,8 +387,8 @@ async function renderInvoice() {
 }
 
 /** Data for the signature note printed on the invoice: only for a document whose signature is valid. The hash is of the file bytes. */
-async function signatureInfo(sig, raw) {
-	if (!sig || sig.status !== 'valid') return null;
+async function signatureInfo(sig, raw, attOk = true) {
+	if (!sig || sig.status !== 'valid' || !attOk) return null;
 	const s = sig.signatures[0];
 	const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', raw))].map(b => b.toString(16).padStart(2, '0')).join('');
 	return { by: (/CN=([^,]+)/.exec(s.signer.subject) || [, s.signer.subject])[1], time: s.signingTime, fp: s.fpCert, hash };
@@ -415,10 +461,12 @@ async function openFile(file) {
 			} else {
 				// The signature is verified on the original document; a normalized copy is displayed (ISDOC 2009 -> 2013).
 				const sig = await verifySignatures(original);
+				const attMissing = zip ? await checkAttachments(original, attachments) : [];
+				const attOk = !attMissing.length && !attachments.some(a => a.check === 'changed');
 				const display = root.namespaceURI === NS_2013 ? original
 					: new DOMParser().parseFromString(parsed.text.split(NS_2009).join(NS_2013), 'application/xml');
 				current = {
-					...base, doc: display, original, ...setupQr(display), sig, sigInfo: await signatureInfo(sig, raw),
+					...base, doc: display, original, ...setupQr(display), sig, attMissing, sigInfo: await signatureInfo(sig, raw, attOk),
 					val: { status: 'checking', version: root.getAttribute('version') || '', ns: root.namespaceURI, repairs: parsed.repairs }
 				};
 				runValidation(current, parsed.text);

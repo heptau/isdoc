@@ -18,6 +18,10 @@ Live site: <https://isdoc.80.cz/> · Source: <https://github.com/heptau/isdoc>
   (RSA‑SHA1/256/384/512, ECDSA); signer, issuer, validity, signing time and the SHA‑256 fingerprints of the certificate and its public key are shown
   (the fingerprint tells apart a certificate from a look‑alike with the same name; the *Sign* dialog shows the same value).
   Trust in the certificate chain (CA) and revocation are **not** checked.
+  The signature must be a child of the root element and cover the whole document (`URI=""` + enveloped transform);
+  duplicate `Id`s are rejected, the signing time is read only from a signed element, SHA‑1 is marked as outdated.
+  ISDOCX attachments are compared with the digests in the invoice's `SupplementsList` (a changed or missing attachment
+  makes the result *invalid*, an attachment not listed there is reported as not protected by the signature).
 - **Trusted certificates**: a button next to the fingerprint adds the certificate (by its SHA‑256 fingerprint) to a
   list kept in this browser. Documents signed by a listed certificate are marked *valid and trusted*; the list is
   per browser and is not a CA check.

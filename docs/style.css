@@ -137,3 +137,4 @@ main { max-width: 900px; margin: 0 auto; padding: 16px; display: grid; gap: 12px
 .dlg .error { padding: 8px 12px; }
 .dlg .error.warn { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, var(--card)); }
 @media print { .dlg { display: none !important; } }
+.sig dd.bad, .att-file.bad { color: var(--bad); }
