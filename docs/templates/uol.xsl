@@ -49,7 +49,7 @@
 	<title><xsl:value-of select="$inv/isd:ID"/></title>
 	<style>
 		html,body{background:#aaa;margin:0;font:11px/1.3 "Lucida Grande CE", Verdana, Helvetica, "Trebuchet MS", sans-serif;padding:0}
-		.page{background-color:#fff;max-width:190mm;border:1px solid #888;margin:16px auto;padding:10mm}
+		.page{background-color:#fff;width:190mm;border:1px solid #888;margin:16px auto;padding:10mm}
 		.print{position:relative;margin:0;padding:0}
 		div.supplier,div.customer,div.info .data,div.note,table.items td.desc{overflow-wrap:anywhere}
 		a{text-decoration:none;color:#000}
@@ -138,7 +138,7 @@
 		div.sigbox .row{display:flex;gap:8px;margin:1px 0}
 		div.sigbox .k{flex:none;color:#666}
 		div.sigbox .fp{font-family:Menlo,Consolas,"Liberation Mono",monospace;font-size:8.5px;word-break:break-all}
-		@media print{html,body{background-color:#fff}.page{page-break-after:always;max-width:100%;border:none;margin:0;padding:0}div.footer{page-break-inside:avoid}}
+		@media print{html,body{background-color:#fff}.page{page-break-after:always;width:auto;border:none;margin:0;padding:0}div.footer{page-break-inside:avoid}}
 	</style>
 </head>
 <body><xsl:apply-templates select="$inv"/></body>

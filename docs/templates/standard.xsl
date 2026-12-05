@@ -44,7 +44,7 @@
 		*{box-sizing:border-box}
 		html,body{margin:0;padding:0;background:#e9ecef;color:#1b1f23;
 			font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
-		.page{background:#fff;max-width:210mm;margin:12px auto;padding:12mm 12mm 10mm;box-shadow:0 1px 6px rgba(0,0,0,.2)}
+		.page{background:#fff;width:210mm;margin:12px auto;padding:12mm 12mm 10mm;box-shadow:0 1px 6px rgba(0,0,0,.2)}
 		h1{font-size:20px;margin:0}
 		h2{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#667;margin:0 0 4px}
 		.head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #1b1f23;padding-bottom:8px;margin-bottom:14px}
@@ -82,7 +82,7 @@
 		.notes{margin-top:14px;font-size:12px;white-space:pre-line}
 		.ref{margin-top:12px;font-size:12px}
 		.ref table td,.ref table th{padding:3px 6px;border-bottom:1px solid #e1e3e8;text-align:left}
-		@media print{html,body{background:#fff}.page{box-shadow:none;margin:0;padding:0;max-width:none}}
+		@media print{html,body{background:#fff}.page{box-shadow:none;margin:0;padding:0;width:auto}}
 	</style>
 </head>
 <body>

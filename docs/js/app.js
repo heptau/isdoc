@@ -262,14 +262,43 @@ function renderSignature(result) {
 	$('sig-body').innerHTML = body.join('');
 }
 
-/** After the preview loads: fit the iframe height to its content and pass the theme to the document inside. */
+/**
+ * The invoice keeps its A4 width on screen. On a narrower viewport the whole document is scaled down (CSS zoom, screen
+ * media only, so printing is not affected) instead of reflowing, but never below MIN_FIT: on a very narrow screen the
+ * text would be unreadable, so the invoice then scrolls sideways inside the frame. The iframe height follows the content.
+ */
+const MIN_FIT = 0.62;
+function fitFrame(frame) {
+	const d = frame.contentDocument;
+	if (!d || !d.documentElement) return;
+	let st = d.getElementById('fit-zoom');
+	if (!st) {
+		st = d.createElement('style');
+		st.id = 'fit-zoom';
+		(d.head || d.documentElement).appendChild(st);
+	}
+	st.textContent = '';
+	const page = d.querySelector('.page');
+	const w = page ? page.getBoundingClientRect().width + 16 : 0;
+	const avail = frame.clientWidth;
+	let scale = 1;
+	if (w && avail && avail < w) {
+		scale = Math.max(MIN_FIT, avail / w);
+		st.textContent = '@media screen{html{zoom:' + scale.toFixed(4) + '}}';
+	}
+	// room for a horizontal scrollbar when the content is wider than the frame
+	const h = d.documentElement.scrollHeight;
+	if (h) frame.style.height = h + (scale * w > avail ? 24 : 8) + 'px';
+}
+
+/** After the preview loads: pass the theme to the document inside and fit it to the frame. */
 function onFrameLoad(frame) {
 	const d = frame.contentDocument;
 	if (!d) return;
 	d.documentElement.dataset.theme = document.documentElement.dataset.theme || 'light';
-	const h = d.documentElement.scrollHeight;
-	if (h) frame.style.height = h + 8 + 'px';
+	fitFrame(frame);
 }
+window.addEventListener('resize', () => { const f = $('view'); if (!f.hidden) fitFrame(f); });
 
 /** Banner with the ISDOC version and the validation result (state is in current.val). */
 function renderValidation() {
