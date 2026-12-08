@@ -17,11 +17,14 @@ Live site: <https://isdoc.80.cz/> · Source: <https://github.com/heptau/isdoc>
 - **Signature check** (XMLDSig, enveloped): reference digests and the signature value are verified with WebCrypto
   (RSA‑SHA1/256/384/512, ECDSA); signer, issuer, validity, signing time and the SHA‑256 fingerprints of the certificate and its public key are shown
   (the fingerprint tells apart a certificate from a look‑alike with the same name; the *Sign* dialog shows the same value).
-  Trust in the certificate chain (CA) and revocation are **not** checked.
+  The certificate chain is checked as far as the file goes (every certificate signed by the next one, key usage, CA flags,
+  issuers valid at the time of signing) and revocation from CRLs / OCSP responses embedded in the signature (XAdES-LT) is
+  verified. Not checked: whether the chain ends in an authority you trust (there is no list of trust anchors) and
+  anything that would need a request to an OCSP responder or CRL server ("not in the file" is shown, not "not revoked").
   The signature must be a child of the root element and cover the whole document (`URI=""` + enveloped transform);
   duplicate `Id`s are rejected, the signing time is read only from a signed element, SHA‑1 is marked as outdated.
   XAdES-T time-stamps (RFC 3161 tokens in `xades:SignatureTimeStamp`) are verified too (imprint of the
-  signature value, token digest, TSA signature; the TSA certificate is not checked against a CA); a valid time-stamp is
+  signature value, token digest, TSA signature; the TSA certificate must be meant for time-stamping and valid at that time, but is not checked against a CA); a valid time-stamp is
   shown and its time is used instead of the claimed signing time. The app does not request time-stamps (no network).
   ISDOCX attachments are compared with the digests in the invoice's `SupplementsList` (a changed or missing attachment
   makes the result *invalid*, an attachment not listed there is reported as not protected by the signature).
@@ -120,6 +123,7 @@ docs/                      the whole web app (what GitHub Pages serves)
     sign.js                signing (XAdES-BES), certificates and keys in IndexedDB
     keyfile.js             reading key files (PKCS#8, PKCS#12, DER), key generation
     tsp.js                 verification of XAdES-T time-stamps (RFC 3161)
+    pki.js                 certificate chain and embedded CRL / OCSP checks
     validate.js            ISDOC version detection, XSD validation
     tolerant.js            lenient XML loading and repairs
     payment.js             IBAN, SPAYD, EPC, QR code

@@ -1,5 +1,6 @@
 import { verifySignatures, fingerprint, DIGESTS } from './dsig.js';
 import { addTimestamps } from './tsp.js';
+import { addPki } from './pki.js';
 import { listCertificates, removeCertificate, addCertificate, activeId, setActiveId, signXml, stripSignatures, keyInfo, RSA_GOOD_BITS, generateCertificate } from './sign.js';
 import { paymentInfo, spayd, epc, qrDataUrl } from './payment.js';
 import { LANGS, detectLang, languageNames, loadStylesheet, getDict } from './lang.js';
@@ -170,6 +171,28 @@ function reasonText(s) {
 	return t('r_' + s.code, { a: s.arg || t('wholeDoc') });
 }
 
+/** Certificate chain row (what the file itself contains; no trusted list is consulted). */
+function chainText(c) {
+	const parts = [c.names.join(' → ')];
+	if (c.state === 'complete') parts.push(t('chainComplete', { root: c.names[c.names.length - 1] }));
+	else if (c.state === 'self') parts.push(t('chainSelf'));
+	else if (c.state === 'partial') parts.push(t('chainPartial', { issuer: c.issuer }));
+	else if (c.state === 'unchecked') parts.push(t('chainUnchecked'));
+	if (c.problems.length) parts.push(t('chainProblems', { r: c.problems.map(p => t('r_' + p.code, { a: p.arg })).join('; ') }));
+	return parts.join('. ');
+}
+/** Revocation row: the CRL / OCSP data embedded in the signature (XAdES-LT), nothing is requested from the network. */
+function revText(r) {
+	const time = r.time ? r.time.toLocaleString(locale()) : '';
+	switch (r.state) {
+		case 'good': return t('revGood', { src: r.src, time });
+		case 'old': return t('revOld', { src: r.src, time });
+		case 'revoked': return t('revRevoked', { src: r.src, time, who: r.who });
+		case 'bad': return t('revBad', { r: t('r_' + r.code) });
+		default: return t('revNone');
+	}
+}
+
 function renderSignature(result) {
 	const box = $('sig');
 	if (result.status === 'none') {
@@ -201,6 +224,8 @@ function renderSignature(result) {
 			row(t('sigValidity'), fmtDate(s.signer.notBefore) + ' – ' + fmtDate(s.signer.notAfter));
 			row(t('sigFpCert'), s.fpCert, 'fp');
 			row(t('sigFpKey'), s.fpKey, 'fp');
+			if (s.chain) row(t('sigChain'), chainText(s.chain), s.chain.problems.length ? 'bad' : '');
+			if (s.revocation) row(t('sigRev'), revText(s.revocation), ['revoked', 'bad', 'old'].includes(s.revocation.state) ? 'bad' : '');
 			const tr = isTrusted(s.fpCert);
 			dl.push('<dt>' + esc(t('sigTrustRow')) + '</dt><dd>' + esc(t(tr ? 'sigTrustedState' : 'sigUntrustedState')) + ' <button type="button" class="btn mini" data-fp="'
 				+ esc(s.fpCert) + '" data-name="' + esc((/CN=([^,]+)/.exec(s.signer.subject) || [, s.signer.subject])[1]) + '">' + esc(t(tr ? 'sigUntrustBtn' : 'sigTrustBtn')) + '</button></dd>');
@@ -242,6 +267,22 @@ function renderSignature(result) {
 		if (weak) {
 			if (cls === 'ok') { cls = 'warn'; title = t('sigWeakTitle'); }
 			text += ' ' + t('sigWeakText');
+		}
+		const revoked = result.signatures.map(s => s.revocation).find(r => r && r.state === 'revoked');
+		const chainProblems = result.signatures.flatMap(s => (s.chain ? s.chain.problems : []).map(p => t('r_' + p.code, { a: p.arg })));
+		if (revoked) {
+			cls = 'bad';
+			title = t('sigRevokedTitle');
+			text = t('sigRevokedText', { who: revoked.who, time: revoked.time ? revoked.time.toLocaleString(locale()) : '' });
+		} else {
+			if (chainProblems.length) {
+				if (cls === 'ok') { cls = 'warn'; title = t('sigChainTitle'); }
+				text += ' ' + t('sigChainText', { r: chainProblems.join('; ') });
+			}
+			if (result.signatures.some(s => s.revocation && (s.revocation.state === 'bad' || s.revocation.state === 'old'))) {
+				if (cls === 'ok') { cls = 'warn'; title = t('sigRevWeakTitle'); }
+				text += ' ' + t('sigRevWeakText');
+			}
 		}
 		const atts = (current && current.attachments) || [];
 		const broken = atts.filter(a => a.check === 'changed').map(a => a.name).concat((current && current.attMissing) || []);
@@ -512,7 +553,7 @@ async function openFile(file) {
 				current = { ...base, doc: original, original, forceTpl: 'source', val: { status: 'foreign', repairs: parsed.repairs } };
 			} else {
 				// The signature is verified on the original document; a normalized copy is displayed (ISDOC 2009 -> 2013).
-				const sig = await addTimestamps(original, await verifySignatures(original));
+				const sig = await addPki(original, await addTimestamps(original, await verifySignatures(original)));
 				const attMissing = zip ? await checkAttachments(original, attachments) : [];
 				const attOk = !attMissing.length && !attachments.some(a => a.check === 'changed');
 				const display = root.namespaceURI === NS_2013 ? original

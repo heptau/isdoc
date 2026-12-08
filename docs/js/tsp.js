@@ -3,9 +3,11 @@
 // viewer makes no network requests, it only checks time-stamps already present in the file.
 //
 // Checked: the time-stamp covers this signature (message imprint = hash of the canonicalized ds:SignatureValue),
-// the token is intact (messageDigest of TSTInfo) and signed by the certificate it contains. Like the signature itself,
-// the TSA certificate is NOT checked against a CA (chain, revocation) and its key usage is not enforced.
+// the token is intact (messageDigest of TSTInfo) and signed by the certificate it contains, which must be meant for
+// time-stamping (extended key usage) and valid at the time of the token. Like the signature itself, the TSA certificate
+// is NOT checked against a CA (chain, revocation).
 import { DSIG, canonicalize, parseCertificate, fingerprint } from './dsig.js';
+import { certInfo, EKU_TIMESTAMPING } from './pki.js';
 
 const XADES_NS = 'http://uri.etsi.org/01903/';
 const C14N_DEFAULT = 'http://www.w3.org/TR/2001/REC-xml-c14n-20010315'; // XAdES default for time-stamps
@@ -148,6 +150,7 @@ async function verifyToken(token, data) {
 	const sigHash = alg.hash || hash;
 	const sigBytes = body(token, si[5]);
 
+	let tsa = null;
 	for (const der of certs) {
 		let cert;
 		try { cert = parseCertificate(der); } catch { continue; }
@@ -158,10 +161,16 @@ async function verifyToken(token, data) {
 			const ok = alg.type === 'rsa'
 				? await crypto.subtle.verify(params, key, sigBytes, signedAttrs)
 				: await crypto.subtle.verify({ name: 'ECDSA', hash: sigHash }, key, ecdsaRaw(sigBytes, cert.curve), signedAttrs);
-			if (ok) return { time, tsa: cert, fpTsa: await fingerprint(cert.der) };
+			if (ok) { tsa = cert; break; }
 		} catch { /* the next certificate */ }
 	}
-	fail(certs.length ? 'tsBadSig' : 'tsNoCert');
+	if (!tsa) fail(certs.length ? 'tsBadSig' : 'tsNoCert');
+	// RFC 3161: the TSA certificate must be meant for time-stamping (extended key usage) and valid when the token was issued
+	let eku = null;
+	try { eku = certInfo(tsa.der).eku; } catch { /* unreadable extensions: no usage */ }
+	if (!eku || !eku.has(EKU_TIMESTAMPING)) fail('tsUsage');
+	if (time < tsa.notBefore || time > tsa.notAfter) fail('tsExpired');
+	return { time, tsa, fpTsa: await fingerprint(tsa.der) };
 }
 
 /* ------------------------------ document ------------------------------ */

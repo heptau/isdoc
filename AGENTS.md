@@ -58,6 +58,9 @@ schemas and offers QR payments. The whole site is the `docs/` folder (GitHub Pag
   verifier accepts both. UOL signs the same way since its commit 1fd9f09a. Errors are `SignError` with an i18n key (`ui_sign_*`). Never store or log keys or PEM text.
 - Key files are read by `docs/js/keyfile.js` (encrypted PKCS#8, PKCS#12, DER; self-signed certificate for a key
   generated in the browser). UOL has a copy (`client/js/keyfile.js`, 2-space indent); keep it in sync.
+- `docs/js/pki.js` checks the certificate chain and embedded CRL/OCSP (`addPki()` after `addTimestamps()`); it works only
+  on what is in the file (no trust anchors, no network) and the UI must keep saying "not in the file" rather than "not
+  revoked". `dsig.js` is untouched by it, so UOL's copy needs no change.
 - Time-stamps (XAdES-T) are verified by `docs/js/tsp.js` (`addTimestamps()` after `verifySignatures()`, own DER/CMS
   parsing). Creating time-stamps would need a request to a TSA, which the no-external-requests rule does not allow.
 - `docs/js/dsig.js` is copied verbatim to UOL (`client/js/dsig.js`, only its header differs); copy every change there.
