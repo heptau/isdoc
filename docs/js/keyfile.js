@@ -101,6 +101,7 @@ async function pbes2(buf, alg, data, password) {
 	const kp = kids(buf, kdfParams);
 	const salt = body(buf, kp[0]);
 	const iterations = int(buf, kp[1]);
+	if (!(iterations > 0 && iterations <= 10_000_000)) fail('sign_encrypted'); // a crafted file must not hang the page in PBKDF2
 	const prfEl = kp.slice(2).find((k) => k.tag === 0x30);
 	const hash = prfEl ? PRF[oid(buf, kids(buf, prfEl)[0])] : 'SHA-1';
 	const [encOid, iv] = kids(buf, enc);

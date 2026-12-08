@@ -134,6 +134,7 @@
 	"ui_att_alg": "algoritmo di impronta non supportato, non verificabile",
 	"ui_att_unlisted": "non elencato nella fattura",
 	"ui_e_noIsdoc": "Nell’archivio ISDOCX non è stato trovato alcun file .isdoc.",
+	"ui_e_tooLarge": "Il file è troppo grande (limite 100 MB).",
 	"ui_e_xslt": "La trasformazione XSLT non è riuscita.",
 	"ui_invoiceWord": "Fattura",
 	"ui_appLangLabel": "Lingua dell’applicazione",

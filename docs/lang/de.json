@@ -134,6 +134,7 @@
 	"ui_att_alg": "nicht unterstützter Hash-Algorithmus, nicht prüfbar",
 	"ui_att_unlisted": "nicht in der Rechnung aufgeführt",
 	"ui_e_noIsdoc": "Im ISDOCX-Archiv wurde keine .isdoc-Datei gefunden.",
+	"ui_e_tooLarge": "Die Datei ist zu groß (Limit 100 MB).",
 	"ui_e_xslt": "Die XSLT-Transformation ist fehlgeschlagen.",
 	"ui_invoiceWord": "Rechnung",
 	"ui_appLangLabel": "Sprache der Anwendung",

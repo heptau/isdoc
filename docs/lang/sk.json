@@ -134,6 +134,7 @@
 	"ui_att_alg": "nepodporovaný algoritmus odtlačku, nemožno overiť",
 	"ui_att_unlisted": "nie je uvedená vo faktúre",
 	"ui_e_noIsdoc": "V archíve ISDOCX som nenašiel žiadny súbor .isdoc.",
+	"ui_e_tooLarge": "Súbor je príliš veľký (limit 100 MB).",
 	"ui_e_xslt": "Transformácia XSLT zlyhala.",
 	"ui_invoiceWord": "Faktúra",
 	"ui_appLangLabel": "Jazyk aplikácie",

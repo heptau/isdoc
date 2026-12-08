@@ -36,6 +36,9 @@ const locale = () => dict.locale || appLang;
 /* ------------------------------ Loading the file ------------------------------ */
 
 function decodeXml(bytes) {
+	// UTF-16 with a BOM: the declaration cannot be read as ASCII
+	if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
+	if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
 	const head = new TextDecoder('latin1').decode(bytes.subarray(0, 200));
 	const enc = /encoding\s*=\s*["']([\w.-]+)["']/i.exec(head);
 	let label = 'utf-8';
@@ -43,7 +46,10 @@ function decodeXml(bytes) {
 	return new TextDecoder(label).decode(bytes);
 }
 
+const MAX_INPUT = 100 * 1024 * 1024; // bytes; a bigger file (or a ZIP entry that unpacks to more) is refused, not loaded into memory
+
 async function readInput(file) {
+	if (file.size > MAX_INPUT) throw new UiError('e_tooLarge');
 	const bytes = new Uint8Array(await file.arrayBuffer());
 	const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b;
 	if (!isZip) return { xml: decodeXml(bytes), attachments: [], zip: null, mainName: '', raw: bytes };
@@ -52,6 +58,7 @@ async function readInput(file) {
 	const entries = Object.values(zip.files).filter(f => !f.dir);
 	const main = entries.find(f => /\.isdoc$/i.test(f.name)) || entries.find(f => /\.xml$/i.test(f.name) && !/manifest/i.test(f.name));
 	if (!main) throw new UiError('e_noIsdoc');
+	if (main._data && main._data.uncompressedSize > MAX_INPUT) throw new UiError('e_tooLarge'); // zip bomb
 	const raw = await main.async('uint8array'); // the invoice itself (for ISDOCX the .isdoc inside), its hash is printed
 	const xml = decodeXml(raw);
 	const attachments = entries.filter(f => f !== main && !/manifest\.xml$/i.test(f.name)).map(f => ({ name: f.name, entry: f }));
@@ -108,11 +115,12 @@ async function checkAttachments(doc, attachments) {
 
 async function downloadAttachment(a) {
 	try {
+		if (a.entry._data && a.entry._data.uncompressedSize > MAX_INPUT) throw new UiError('e_tooLarge');
 		const blob = await a.entry.async('blob');
 		const url = URL.createObjectURL(blob);
 		const link = document.createElement('a');
 		link.href = url;
-		link.download = a.name.split('/').pop().replace(/[\\:*?"<>|]/g, '_') || 'attachment';
+		link.download = a.name.split('/').pop().replace(/[\\:*?"<>|\x00-\x1f]/g, '_').replace(/^\.+/, '') || 'attachment';
 		document.body.append(link);
 		link.click();
 		link.remove();

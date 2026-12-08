@@ -134,6 +134,7 @@
 	"ui_att_alg": "unsupported digest algorithm, cannot be verified",
 	"ui_att_unlisted": "not listed in the invoice",
 	"ui_e_noIsdoc": "No .isdoc file found in the ISDOCX archive.",
+	"ui_e_tooLarge": "The file is too large (limit 100 MB).",
 	"ui_e_xslt": "The XSLT transformation failed.",
 	"ui_invoiceWord": "Invoice",
 	"ui_appLangLabel": "App language",

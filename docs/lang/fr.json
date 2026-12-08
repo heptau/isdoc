@@ -134,6 +134,7 @@
 	"ui_att_alg": "algorithme d’empreinte non pris en charge, vérification impossible",
 	"ui_att_unlisted": "ne figure pas dans la facture",
 	"ui_e_noIsdoc": "Aucun fichier .isdoc trouvé dans l’archive ISDOCX.",
+	"ui_e_tooLarge": "Le fichier est trop volumineux (limite 100 Mo).",
 	"ui_e_xslt": "La transformation XSLT a échoué.",
 	"ui_invoiceWord": "Facture",
 	"ui_appLangLabel": "Langue de l’application",

@@ -134,6 +134,7 @@
 	"ui_att_alg": "algoritmo de hash não suportado, não é possível verificar",
 	"ui_att_unlisted": "não consta da fatura",
 	"ui_e_noIsdoc": "Não foi encontrado nenhum ficheiro .isdoc no arquivo ISDOCX.",
+	"ui_e_tooLarge": "O ficheiro é demasiado grande (limite 100 MB).",
 	"ui_e_xslt": "A transformação XSLT falhou.",
 	"ui_invoiceWord": "Fatura",
 	"ui_appLangLabel": "Idioma da aplicação",

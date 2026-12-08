@@ -37,11 +37,15 @@ export function paymentInfo(doc) {
 	const useForeign = foreign && foreign !== local;
 	const total = [...inv.children].find(c => c.localName === 'LegalMonetaryTotal');
 	let amount = parseFloat(text(total, [useForeign ? 'PayableAmountCurr' : 'PayableAmount']));
+	let currency = useForeign ? foreign : local;
 	const payments = [...inv.getElementsByTagNameNS(NS, 'Payment')];
 	const pay = payments.find(p => text(p, ['PaymentMeansCode']) === '42') || payments[0];
 	if (!pay) return null;
-	if (!(amount > 0)) amount = parseFloat(text(pay, ['PaidAmount']));
-	if (!(amount > 0)) return null;
+	// Never pair a local-currency amount with a foreign currency code: without PayableAmountCurr use the local amount.
+	if (useForeign && !(amount > 0)) { amount = parseFloat(text(total, ['PayableAmount'])); currency = local; }
+	if (!(amount > 0)) { amount = parseFloat(text(pay, ['PaidAmount'])); currency = local || currency; }
+	// The values end up in a QR code: only well-formed ones (a bad currency or an out-of-range amount makes no valid payment).
+	if (!(amount > 0) || amount > 999999999.99 || !/^[A-Z]{3}$/.test(currency)) return null;
 
 	const d = k => text(pay, ['Details', k]);
 	let iban = d('IBAN').replace(/\s/g, '').toUpperCase();
@@ -51,9 +55,10 @@ export function paymentInfo(doc) {
 	const party = [...inv.children].find(c => c.localName === 'AccountingSupplierParty');
 	return {
 		amount,
-		currency: useForeign ? foreign : local,
+		currency,
 		iban,
-		bic: d('BIC').toUpperCase(),
+		// a BIC is 8 or 11 characters; anything else (e.g. line breaks) would corrupt the QR payload fields
+		bic: /^[A-Z]{6}[A-Z0-9]{2}(?:[A-Z0-9]{3})?$/.test(d('BIC').toUpperCase()) ? d('BIC').toUpperCase() : '',
 		vs: d('VariableSymbol') || text(inv, ['ID']).replace(/\D/g, '').slice(0, 10),
 		ks: d('ConstantSymbol'),
 		ss: d('SpecificSymbol'),
