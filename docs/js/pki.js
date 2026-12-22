@@ -8,6 +8,7 @@
 import { parseCertificate, DSIG } from './dsig.js';
 
 const XADES_NS = 'http://uri.etsi.org/01903/';
+const RSA_MIN_BITS = 2048; // the same limit as for signing (sign.js)
 
 class PkiError extends Error {
 	constructor(code) { super(code); this.code = code; }
@@ -335,7 +336,8 @@ const xadesAll = (sigEl, name) => [...sigEl.getElementsByTagNameNS('*', name)].f
 
 /**
  * Adds `chain` and `revocation` to each verified signature of `result` (from verifySignatures(doc), after addTimestamps).
- * Both stay null when the check itself could not run (e.g. unreadable certificate data).
+ * Both stay null when the check itself could not run (e.g. unreadable certificate data). `shortKey` = the size in bits of
+ * an RSA key that is too short to be secure, otherwise 0.
  */
 export async function addPki(doc, result) {
 	const sigs = [...doc.getElementsByTagNameNS(DSIG, 'Signature')]
@@ -343,12 +345,22 @@ export async function addPki(doc, result) {
 	for (let n = 0; n < sigs.length && n < result.signatures.length; n++) {
 		const res = result.signatures[n];
 		res.chain = res.revocation = null;
+		res.shortKey = 0;
 		if (!res.ok || !res.signer) continue;
+		if (res.signer.keyType === 'rsa') {
+			try {
+				const key = await crypto.subtle.importKey('spki', res.signer.spki, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+				if (key.algorithm.modulusLength < RSA_MIN_BITS) res.shortKey = key.algorithm.modulusLength;
+			} catch (e) { console.warn('pki', e); }
+		}
 		const sigEl = sigs[n];
 		const decode = els => els.map(e => { try { return b64(e.textContent); } catch { return null; } }).filter(Boolean);
 		const pool = [...decode([...sigEl.getElementsByTagNameNS(DSIG, 'X509Certificate')]), ...decode(xadesAll(sigEl, 'EncapsulatedX509Certificate'))];
 		const proved = (res.timestamps || []).find(t => t.ok);
-		const at = (proved && proved.time) || res.signingTime || null; // a time-stamp proves the time, the signing time is only claimed
+		// The later of both times: anyone can add a time-stamp of their own authority to a signature (the TSA is not checked
+		// against a CA), so an earlier one must not make old revocation data look fresh enough.
+		const times = [proved && proved.time, res.signingTime].filter(Boolean);
+		const at = times.length ? new Date(Math.max(...times)) : null;
 		try {
 			res.chain = await checkChain(res.signer.der, pool, at);
 			res.revocation = await checkRevocation(res.chain, decode(xadesAll(sigEl, 'EncapsulatedCRLValue')), decode(xadesAll(sigEl, 'EncapsulatedOCSPValue')), at);

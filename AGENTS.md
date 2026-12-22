@@ -35,6 +35,9 @@ schemas and offers QR payments. The whole site is the `docs/` folder (GitHub Pag
 - **Check element names against the schema.** A past bug read `PaidDepositAmount`, which does not exist
   (`PaidDepositsAmount` is correct). `DocumentType` values: 1 invoice, 2 credit note, 3 debit note, 4 proforma (no VAT),
   5 tax document for a received payment, 6 its corrective document, 7 simplified tax document.
+- **Never search the whole document for invoice data** (`getElementsByTagName*`, `//`): the content of `ds:Signature` is not
+  covered by the signature, so anyone can put elements there. Read exact paths from the root (a past bug let a `Payment`
+  inside the signature redirect the QR payment of a validly signed invoice).
 - ISDOC 5.x uses the namespace `http://isdoc.cz/namespace/invoice`, 6.x uses `http://isdoc.cz/namespace/2013`.
   The signature is verified on the original document; templates get a copy normalized to the 2013 namespace
   (except templates marked `raw` in `docs/js/templates.js`).

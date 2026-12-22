@@ -107,7 +107,7 @@
 					<xsl:otherwise>{{docTypeOther}}</xsl:otherwise>
 				</xsl:choose>
 			</h1>
-			<xsl:if test="isd:VATApplicable='false'"><div class="sub">{{nonVat}}</div></xsl:if>
+			<xsl:if test="isd:VATApplicable='false' or isd:VATApplicable='0'"><div class="sub">{{nonVat}}</div></xsl:if>
 		</div>
 		<div class="no"><span class="sub">{{invoiceNo}} </span><xsl:value-of select="isd:ID"/></div>
 	</div>

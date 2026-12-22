@@ -25,7 +25,7 @@ Live site: <https://isdoc.80.cz/> · Source: <https://github.com/heptau/isdoc>
   duplicate `Id`s are rejected, the signing time is read only from a signed element, SHA‑1 is marked as outdated.
   XAdES-T time-stamps (RFC 3161 tokens in `xades:SignatureTimeStamp`) are verified too (imprint of the
   signature value, token digest, TSA signature; the TSA certificate must be meant for time-stamping and valid at that time, but is not checked against a CA); a valid time-stamp is
-  shown and its time is used instead of the claimed signing time. The app does not request time-stamps (no network).
+  shown, but it never replaces the signed signing time (anyone could add one from an authority of their own). The app does not request time-stamps (no network).
   ISDOCX attachments are compared with the digests in the invoice's `SupplementsList` (a changed or missing attachment
   makes the result *invalid*, an attachment not listed there is reported as not protected by the signature).
 - **Trusted certificates**: a button next to the fingerprint adds the certificate (by its SHA‑256 fingerprint) to a

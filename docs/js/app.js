@@ -49,6 +49,28 @@ function decodeXml(bytes) {
 
 const MAX_INPUT = 100 * 1024 * 1024; // bytes; a bigger file (or a ZIP entry that unpacks to more) is refused, not loaded into memory
 
+/**
+ * Unpacks a ZIP entry, but at most MAX_INPUT bytes (zip bomb). The size declared in the archive may be false, so the
+ * bytes that really come out are counted and the unpacking stops at the limit.
+ */
+function unzip(entry) {
+	return new Promise((resolve, reject) => {
+		if (entry._data && entry._data.uncompressedSize > MAX_INPUT) throw new UiError('e_tooLarge');
+		const chunks = [];
+		let size = 0;
+		const stream = entry.internalStream('uint8array');
+		stream.on('data', chunk => {
+			size += chunk.length;
+			if (size > MAX_INPUT) { stream.pause(); chunks.length = 0; reject(new UiError('e_tooLarge')); } else chunks.push(chunk);
+		}).on('error', reject).on('end', () => {
+			const out = new Uint8Array(size);
+			let o = 0;
+			for (const c of chunks) { out.set(c, o); o += c.length; }
+			resolve(out);
+		}).resume();
+	});
+}
+
 async function readInput(file) {
 	if (file.size > MAX_INPUT) throw new UiError('e_tooLarge');
 	const bytes = new Uint8Array(await file.arrayBuffer());
@@ -59,8 +81,7 @@ async function readInput(file) {
 	const entries = Object.values(zip.files).filter(f => !f.dir);
 	const main = entries.find(f => /\.isdoc$/i.test(f.name)) || entries.find(f => /\.xml$/i.test(f.name) && !/manifest/i.test(f.name));
 	if (!main) throw new UiError('e_noIsdoc');
-	if (main._data && main._data.uncompressedSize > MAX_INPUT) throw new UiError('e_tooLarge'); // zip bomb
-	const raw = await main.async('uint8array'); // the invoice itself (for ISDOCX the .isdoc inside), its hash is printed
+	const raw = await unzip(main); // the invoice itself (for ISDOCX the .isdoc inside), its hash is printed
 	const xml = decodeXml(raw);
 	const attachments = entries.filter(f => f !== main && !/manifest\.xml$/i.test(f.name)).map(f => ({ name: f.name, entry: f }));
 	return { xml, attachments, zip, mainName: main.name, raw };
@@ -87,8 +108,8 @@ function renderAttachments() {
 
 /**
  * Compares the ISDOCX attachments with the digests in the invoice's SupplementsList (signed together with the invoice).
- * Sets a.check on each attachment: 'ok', 'changed', 'alg' (unsupported digest) or 'unlisted' (not in the list, so not
- * protected by the signature). Returns the file names listed in the invoice but missing from the package.
+ * Sets a.check on each attachment: 'ok', 'changed', 'alg' (unsupported digest), 'tooLarge' (not unpacked) or 'unlisted'
+ * (not in the list, so not protected by the signature). Returns the file names listed in the invoice but missing from the package.
  */
 async function checkAttachments(doc, attachments) {
 	const norm = n => n.replace(/\\/g, '/').replace(/^(\.\/|\/)+/, '');
@@ -104,7 +125,13 @@ async function checkAttachments(doc, attachments) {
 		const hash = DIGESTS[part('DigestMethod')?.getAttribute('Algorithm') || ''];
 		const want = (part('DigestValue')?.textContent || '').replace(/\s+/g, '');
 		if (!hash || !want) { a.check = 'alg'; continue; }
-		const got = new Uint8Array(await crypto.subtle.digest(hash, await a.entry.async('uint8array')));
+		let data;
+		try { data = await unzip(a.entry); } catch (e) {
+			if (e.key !== 'e_tooLarge') throw e;
+			a.check = 'tooLarge';
+			continue;
+		}
+		const got = new Uint8Array(await crypto.subtle.digest(hash, data));
 		const hex = [...got].map(b => b.toString(16).padStart(2, '0')).join('');
 		let b64 = '';
 		for (const b of got) b64 += String.fromCharCode(b);
@@ -116,8 +143,7 @@ async function checkAttachments(doc, attachments) {
 
 async function downloadAttachment(a) {
 	try {
-		if (a.entry._data && a.entry._data.uncompressedSize > MAX_INPUT) throw new UiError('e_tooLarge');
-		const blob = await a.entry.async('blob');
+		const blob = new Blob([await unzip(a.entry)]);
 		const url = URL.createObjectURL(blob);
 		const link = document.createElement('a');
 		link.href = url;
@@ -212,8 +238,9 @@ function renderSignature(result) {
 	const goodTs = s => (s.timestamps || []).find(x => x.ok);
 	for (const s of result.signatures) {
 		if (s.signer) {
-			const at = goodTs(s)?.time || s.signingTime || now; // a valid time-stamp proves the time, the signing time is only claimed
-			if (at < s.signer.notBefore || at > s.signer.notAfter) certWarn = true;
+			// A time-stamp can only add a warning, not silence one: its authority is not verified, anyone could have added it.
+			const times = [s.signingTime || now, goodTs(s)?.time].filter(Boolean);
+			if (times.some(at => at < s.signer.notBefore || at > s.signer.notAfter)) certWarn = true;
 		}
 		const dl = ['<dl>'];
 		const row = (k, v, cls = '') => dl.push('<dt>' + k + '</dt><dd' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(v) + '</dd>');
@@ -237,6 +264,7 @@ function renderSignature(result) {
 		}
 		if (s.ok) row(t('sigProfile'), s.profile === 'xades' ? t(s.certBound ? 'sigProfileXadesBound' : 'sigProfileXades') : 'XMLDSig');
 		if (s.weak) row(t('sigAlgRow'), t('sigWeakState'), 'bad');
+		if (s.shortKey) row(t('sigAlgRow'), t('sigShortState', { bits: s.shortKey }), 'bad');
 		if (s.checks.length) row(t('sigRefs'), s.checks.map(c => (c.ok ? '✓ ' : '✗ ') + (c.uri || t('wholeDoc'))).join(', '));
 		dl.push('</dl>');
 		body.push(dl.join(''));
@@ -268,6 +296,10 @@ function renderSignature(result) {
 			if (cls === 'ok') { cls = 'warn'; title = t('sigWeakTitle'); }
 			text += ' ' + t('sigWeakText');
 		}
+		if (result.signatures.some(s => s.shortKey)) {
+			if (cls === 'ok') { cls = 'warn'; title = t('sigShortTitle'); }
+			text += ' ' + t('sigShortText');
+		}
 		const revoked = result.signatures.map(s => s.revocation).find(r => r && r.state === 'revoked');
 		const chainProblems = result.signatures.flatMap(s => (s.chain ? s.chain.problems : []).map(p => t('r_' + p.code, { a: p.arg })));
 		if (revoked) {
@@ -286,7 +318,7 @@ function renderSignature(result) {
 		}
 		const atts = (current && current.attachments) || [];
 		const broken = atts.filter(a => a.check === 'changed').map(a => a.name).concat((current && current.attMissing) || []);
-		const unlisted = atts.filter(a => a.check === 'unlisted' || a.check === 'alg').map(a => a.name);
+		const unlisted = atts.filter(a => ['unlisted', 'alg', 'tooLarge'].includes(a.check)).map(a => a.name);
 		if (broken.length) {
 			cls = 'bad';
 			title = t('sigAttBadTitle');
@@ -478,20 +510,25 @@ async function renderInvoice() {
 	$('print').disabled = false;
 }
 
-/** Data for the signature note printed on the invoice: only for a document whose signature is valid. The hash is of the file bytes. */
+/**
+ * Data for the signature note printed on the invoice: only for a document whose signature is valid and whose certificate
+ * is not revoked. The hash is of the file bytes.
+ */
 async function signatureInfo(sig, raw, attOk = true) {
 	if (!sig || sig.status !== 'valid' || !attOk) return null;
+	if (sig.signatures.some(x => x.revocation && x.revocation.state === 'revoked')) return null;
 	const s = sig.signatures[0];
 	const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', raw))].map(b => b.toString(16).padStart(2, '0')).join('');
-	const ts = (s.timestamps || []).find(x => x.ok); // a time-stamp proves the time, the signing time is only claimed
-	return { by: (/CN=([^,]+)/.exec(s.signer.subject) || [, s.signer.subject])[1], time: ts ? ts.time : s.signingTime, fp: s.fpCert, hash };
+	// Only the time covered by the signature: a time-stamp from an unverified authority could have been added by anyone.
+	return { by: (/CN=([^,]+)/.exec(s.signer.subject) || [, s.signer.subject])[1], time: s.signingTime, fp: s.fpCert, hash };
 }
 
 /** QR codes (the payment text contains the word "invoice" in the current language). */
 function buildQrs(payment) {
 	payment.msgLabel = invDict.ui_invoiceWord;
-	const sp = qrDataUrl(spayd(payment));
-	const qrs = { spayd: sp.url, spaydU: sp.units };
+	const qrs = {};
+	const s = spayd(payment);
+	if (s) { const sp = qrDataUrl(s); qrs.spayd = sp.url; qrs.spaydU = sp.units; }
 	const e = epc(payment);
 	if (e) { const ep = qrDataUrl(e); qrs.epc = ep.url; qrs.epcU = ep.units; }
 	return qrs;
@@ -506,10 +543,10 @@ function setupQr(doc) {
 	try { payment = paymentInfo(doc); } catch (e) { console.warn('paymentInfo', e); }
 	if (payment) {
 		Object.assign(qrs, buildQrs(payment));
-		$('opt-spayd').hidden = false;
+		$('opt-spayd').hidden = !qrs.spayd;
 		$('opt-epc').hidden = !qrs.epc;
 		// Default: CZK -> Czech QR payment on, EUR -> SEPA payment on, other currency -> none (can be enabled manually).
-		$('chk-spayd').checked = payment.currency === 'CZK';
+		$('chk-spayd').checked = payment.currency === 'CZK' && !!qrs.spayd;
 		$('chk-epc').checked = payment.currency === 'EUR' && !!qrs.epc;
 		bar.hidden = false;
 	}
@@ -518,6 +555,7 @@ function setupQr(doc) {
 
 /** Shows everything according to current (validation banner, signature, attachments, preview). */
 async function showCurrent() {
+	$('signDlg').close(); // it was opened for the previous document (another page can send a new one at any time)
 	const fixed = !!(current.forceTpl || current.rawText !== undefined); // layout/language/QR options only make sense for an invoice
 	$('opts').hidden = fixed;
 	$('chk-sig').checked = !!current.sigInfo; // a validly signed invoice prints the signature note by default
@@ -569,6 +607,7 @@ async function openFile(file) {
 	} catch (e) {
 		console.error(e);
 		current = null;
+		$('signDlg').close();
 		showError(e);
 		$('view').hidden = true;
 		$('sig').hidden = $('val').hidden = $('opts').hidden = $('att').hidden = true;
@@ -900,19 +939,20 @@ function downloadBlob(blob, name) {
 }
 
 async function signAndDownload() {
+	const cur = current; // the document shown when the user clicked; `current` may change while waiting below
 	const rec = (await listCertificates().catch(() => [])).find(c => c.id === signSel);
-	if (!rec || !current || (current.repairs && current.repairs.length)) return;
+	if (!rec || !cur || cur !== current || (cur.repairs && cur.repairs.length)) return;
 	$('signDo').disabled = true;
 	try {
 		// The file is saved as UTF-8 text, so the declared encoding must say so (the text is already decoded).
-		const xml = current.text.replace(/^(\s*<\?xml[^>]*?\sencoding\s*=\s*)(["'])[\w.-]+\2/i, '$1$2UTF-8$2');
-		const signed = await signXml(current.sig && current.sig.status !== 'none' ? stripSignatures(xml) : xml, rec);
+		const xml = cur.text.replace(/^(\s*<\?xml[^>]*?\sencoding\s*=\s*)(["'])[\w.-]+\2/i, '$1$2UTF-8$2');
+		const signed = await signXml(cur.sig && cur.sig.status !== 'none' ? stripSignatures(xml) : xml, rec);
 		setActiveId(rec.id); // remembered as the default for the next time
-		const m = /^(.*?)(\.[^.]+)?$/.exec(current.fileName);
+		const m = /^(.*?)(\.[^.]+)?$/.exec(cur.fileName);
 		const name = m[1] + '-signed' + (m[2] || '.isdoc');
-		if (current.zip) { // ISDOCX: the signed invoice replaces the original entry, everything else stays
-			current.zip.file(current.mainName, signed);
-			downloadBlob(await current.zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }), name);
+		if (cur.zip) { // ISDOCX: the signed invoice replaces the original entry, everything else stays
+			cur.zip.file(cur.mainName, signed);
+			downloadBlob(await cur.zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }), name);
 		} else {
 			downloadBlob(new Blob([signed], { type: 'application/xml' }), name);
 		}

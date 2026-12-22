@@ -38,12 +38,16 @@ export function paymentInfo(doc) {
 	const total = [...inv.children].find(c => c.localName === 'LegalMonetaryTotal');
 	let amount = parseFloat(text(total, [useForeign ? 'PayableAmountCurr' : 'PayableAmount']));
 	let currency = useForeign ? foreign : local;
-	const payments = [...inv.getElementsByTagNameNS(NS, 'Payment')];
+	// Only Invoice/PaymentMeans/Payment (as in the templates), never a search through the whole document: the content of
+	// ds:Signature is not covered by the signature, so a Payment smuggled in there would redirect the QR payment.
+	const children = (el, name) => [...el.children].filter(c => c.localName === name && c.namespaceURI === NS);
+	const payments = children(inv, 'PaymentMeans').flatMap(m => children(m, 'Payment'));
 	const pay = payments.find(p => text(p, ['PaymentMeansCode']) === '42') || payments[0];
 	if (!pay) return null;
 	// Never pair a local-currency amount with a foreign currency code: without PayableAmountCurr use the local amount.
 	if (useForeign && !(amount > 0)) { amount = parseFloat(text(total, ['PayableAmount'])); currency = local; }
-	if (!(amount > 0)) { amount = parseFloat(text(pay, ['PaidAmount'])); currency = local || currency; }
+	// PaidAmount only replaces a missing PayableAmount; zero or a negative one (paid by deposits, credit note) = nothing to pay.
+	if (Number.isNaN(amount)) { amount = parseFloat(text(pay, ['PaidAmount'])); currency = local || currency; }
 	// The values end up in a QR code: only well-formed ones (a bad currency or an out-of-range amount makes no valid payment).
 	if (!(amount > 0) || amount > 999999999.99 || !/^[A-Z]{3}$/.test(currency)) return null;
 
@@ -67,8 +71,9 @@ export function paymentInfo(doc) {
 	};
 }
 
-/** SPAYD 1.0 – the Czech QR payment. */
+/** SPAYD 1.0 – the Czech QR payment. Returns null for an amount that does not fit the format (AM has at most 10 characters). */
 export function spayd(p) {
+	if (p.amount > 9999999.99) return null;
 	const clean = (s, n) => fold(s).replace(/[^A-Za-z0-9 .,:/()+\-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
 	const f = [
 		['ACC', p.iban + (p.bic ? '+' + p.bic : '')],
@@ -102,6 +107,7 @@ export function epc(p) {
  * in "dots" T (modules + a 4T quiet zone on each side) – templates use it to compute the frame dimensions.
  */
 export function qrDataUrl(data) {
+	window.qrcode.stringToBytes = window.qrcode.stringToBytesFuncs['UTF-8']; // the default keeps only the low byte of each character
 	const qr = window.qrcode(0, 'M');
 	qr.addData(data);
 	qr.make();

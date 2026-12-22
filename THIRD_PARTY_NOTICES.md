@@ -7,11 +7,11 @@ but **remain under their own licenses**, which must be kept when redistributing.
 
 | Component | Version | License | Location |
 |---|---|---|---|
-| JSZip | 3.10.1 | MIT or GPLv3 (we choose MIT) | `docs/vendor/jszip.min.js` |
+| JSZip | 3.10.2 | MIT or GPLv3 (we choose MIT) | `docs/vendor/jszip.min.js` |
 | pako (part of JSZip) | 1.0.11 | MIT | bundled in `docs/vendor/jszip.min.js` |
 | qrcode-generator | 1.4.4 | MIT | `docs/vendor/qrcode.js` |
 | xmllint-wasm (libxml2 in WebAssembly) | 5.3.0 | MIT | `docs/vendor/xmllint/` |
-| xslt-polyfill | 1.0.37 | BSD-3-Clause | `docs/vendor/xslt-polyfill.min.js`, text in `docs/vendor/xslt-polyfill.LICENSE` |
+| xslt-polyfill | 1.0.41 | BSD-3-Clause | `docs/vendor/xslt-polyfill.min.js`, text in `docs/vendor/xslt-polyfill.LICENSE` |
 | libxslt and libxml2 (inside xslt-polyfill) | – | MIT, resp. MIT with a clause about the author's name (see below) | bundled as WebAssembly in `docs/vendor/xslt-polyfill.min.js` |
 | ISDOC schemas | 5.2.2, 5.2.3, 5.3, 5.3.1, 6.0.1, 6.0.2 | own terms (see below) | `docs/schemas/` |
 
@@ -19,7 +19,7 @@ but **remain under their own licenses**, which must be kept when redistributing.
 
 ## License texts
 
-### JSZip 3.10.1 – MIT (one of the two offered licenses; we choose MIT)
+### JSZip 3.10.2 – MIT (one of the two offered licenses; we choose MIT)
 
 ```
 Copyright (c) 2009-2016 Stuart Knightley, David Duponchel, Franz Buchinger, António Afonso
@@ -79,7 +79,7 @@ Copyright (c) 2009 Kazuhiko Arase, http://www.d-project.com/. The terms are the 
 
 The full text is in `docs/vendor/xmllint/COPYING` (Copyright (C) 1998-2018 libxml and libxml.js authors).
 
-### xslt-polyfill 1.0.37 – BSD-3-Clause
+### xslt-polyfill 1.0.41 – BSD-3-Clause
 
 The full text is in `docs/vendor/xslt-polyfill.LICENSE` (Copyright (c) 2025, Mason Freed). BSD-3-Clause requires the
 copyright notice and the license text to be kept when redistributing in binary form too.
